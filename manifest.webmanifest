@@ -1,6 +1,6 @@
 {
-  "name": "Pro Tuner",
-  "short_name": "Pro Tuner",
+  "name": "Lyre Tuner",
+  "short_name": "Lyre Tuner",
   "description": "Guitar, bass, ukulele and chromatic tuner. Works offline.",
   "lang": "en",
   "start_url": "./",
