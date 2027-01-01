@@ -9,16 +9,18 @@
     <link rel="icon" href="icons/favicon.png" type="image/png">
     <script>
         // Runs before first paint so the page never flashes the wrong theme.
-        // The choice is 'system' (default), 'light' or 'dark'.
+        // Follows the system until the user picks a theme.
+        // The colours are the same as --page, so the phone's status bar blends into the page.
+        const THEME_COLORS = { light: '#dff2f6', dark: '#121b2c', neon: '#05070a' };
         const systemDark = matchMedia('(prefers-color-scheme: dark)');
-        let themeChoice = 'system';
-        try { themeChoice = localStorage.getItem('tuner-theme') || 'system'; } catch {}
+        let themeChoice = null;
+        try { themeChoice = localStorage.getItem('tuner-theme'); } catch {}
 
         function applyTheme() {
-            const dark = themeChoice === 'dark' || (themeChoice === 'system' && systemDark.matches);
-            document.documentElement.dataset.theme = dark ? 'dark' : 'light';
-            // Same as --page, so the phone's status bar blends into the page
-            document.querySelector('meta[name="theme-color"]').content = dark ? '#121b2c' : '#dff2f6';
+            const theme = Object.hasOwn(THEME_COLORS, themeChoice) ? themeChoice
+                : systemDark.matches ? 'dark' : 'light';
+            document.documentElement.dataset.theme = theme;
+            document.querySelector('meta[name="theme-color"]').content = THEME_COLORS[theme];
         }
         applyTheme();
     </script>
@@ -65,6 +67,33 @@
             --zone: 29 63 72;
             --grid: 37 52 77;
         }
+        :root[data-theme="neon"] {
+            color-scheme: dark;
+            --page: 5 7 10;
+            --panel: 11 14 19;
+            --well: 7 10 14;
+            --raised: 20 26 34;
+            --line: 30 40 52;
+            --track: 44 60 76;
+            --mute: 84 112 132;
+            --soft: 146 170 186;
+            --ink: 232 244 250;
+            --accent: 0 229 255;
+            --onaccent: 0 24 30;
+            --pick: 10 56 68;
+            --good: 40 255 208;
+            --near: 255 190 60;
+            --off: 255 94 120;
+            --zone: 6 45 56;
+            --grid: 22 32 42;
+        }
+        /* Neon also looks like an instrument panel: monospace, squarer corners, glowing readout */
+        :root[data-theme="neon"] body { font-family: ui-monospace, "Cascadia Mono", "Roboto Mono", Consolas, monospace; letter-spacing: -0.03em; }
+        :root[data-theme="neon"] #tuner { border-radius: 8px; box-shadow: 0 0 0 1px rgb(var(--line)), 0 0 70px -24px rgb(var(--accent) / 0.45); }
+        :root[data-theme="neon"] :is(#toggle-mic-btn, #theme-btn, .choice, #theme-menu, .theme-item) { border-radius: 4px; }
+        :root[data-theme="neon"] .choice[aria-pressed="true"] { border-color: rgb(var(--accent)); }
+        :root[data-theme="neon"] #tuner:not([data-state="idle"]) #note-name { text-shadow: 0 0 28px color-mix(in srgb, var(--state) 55%, transparent); }
+        :root[data-theme="neon"] #signal-bar { box-shadow: 0 0 8px rgb(var(--accent)); }
 
         /* Keeps the content clear of the camera cutout and gesture bar */
         main {
@@ -148,10 +177,16 @@
 
         [hidden] { display: none !important; }
 
-        .theme-option { color: rgb(var(--soft)); transition: background-color 0.15s ease, color 0.15s ease; }
-        .theme-option:hover { color: rgb(var(--ink)); }
-        .theme-option:has(:checked) { background: rgb(var(--panel)); color: rgb(var(--ink)); }
-        .theme-option:has(:focus-visible) { outline: 2px solid rgb(var(--accent)); outline-offset: 2px; }
+        #theme-btn { border: 1px solid rgb(var(--line)); color: rgb(var(--soft)); transition: border-color 0.15s ease, color 0.15s ease; }
+        #theme-btn:hover, #theme-btn[aria-expanded="true"] { border-color: rgb(var(--mute)); color: rgb(var(--ink)); }
+        #theme-menu { background: rgb(var(--raised)); border: 1px solid rgb(var(--line)); box-shadow: 0 16px 32px -12px rgb(0 0 0 / 0.4); }
+        .theme-item { color: rgb(var(--soft)); }
+        .theme-item:hover, .theme-item:focus-visible { background: rgb(var(--pick)); color: rgb(var(--ink)); }
+        .theme-item:focus-visible { outline-offset: -2px; }
+        .theme-item[aria-checked="true"] { color: rgb(var(--ink)); font-weight: 600; }
+        .theme-item:not([aria-checked="true"]) .check { visibility: hidden; }
+        /* Each swatch shows its own theme's page and accent colours */
+        .swatch { background: linear-gradient(135deg, var(--a) 50%, var(--b) 50%); border: 1px solid rgb(var(--mute)); }
 
         button:focus-visible, input[type=range]:focus-visible {
             outline: 2px solid rgb(var(--accent));
@@ -198,26 +233,6 @@
 <body class="bg-page text-ink min-h-screen w-full overflow-x-hidden font-sans antialiased selection:bg-ink/15">
 
     <main class="min-h-screen flex flex-col items-center justify-center">
-        <!-- Theme switch -->
-        <fieldset id="theme-switch" class="relative flex gap-0.5 mb-3">
-            <legend class="sr-only">Theme</legend>
-            <label class="theme-option inline-flex items-center gap-1.5 h-9 px-3 rounded-full text-[13px] cursor-pointer">
-                <input type="radio" name="theme" value="system" class="sr-only">
-                <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>
-                System
-            </label>
-            <label class="theme-option inline-flex items-center gap-1.5 h-9 px-3 rounded-full text-[13px] cursor-pointer">
-                <input type="radio" name="theme" value="light" class="sr-only">
-                <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
-                Light
-            </label>
-            <label class="theme-option inline-flex items-center gap-1.5 h-9 px-3 rounded-full text-[13px] cursor-pointer">
-                <input type="radio" name="theme" value="dark" class="sr-only">
-                <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5Z"/></svg>
-                Dark
-            </label>
-        </fieldset>
-
         <div id="tuner" data-state="idle" data-mic="off" class="w-full max-w-md lg:max-w-[880px] lg:grid lg:grid-cols-2 lg:grid-rows-[auto_1fr] bg-panel rounded-[20px] overflow-hidden shadow-[0_24px_60px_-28px_rgba(8,48,66,0.35)]">
 
             <!-- Meter: header, readout and graph -->
@@ -228,19 +243,43 @@
                     <h1 class="text-[15px] font-semibold">Lyre Tuner</h1>
                     <p class="flex items-center gap-2 text-[13px] text-soft">
                         <span id="status-led" class="h-1.5 w-1.5 rounded-full shrink-0 transition-colors duration-300"></span>
-                        <span id="status-text">Microphone off</span>
+                        <span id="status-text">Mic off</span>
                     </p>
                 </div>
 
+                <div class="flex items-center gap-2.5 shrink-0">
+                <div id="theme-picker" class="relative">
+                    <button id="theme-btn" type="button" aria-label="Theme" title="Theme" aria-haspopup="menu" aria-expanded="false" aria-controls="theme-menu" class="h-10 w-10 flex items-center justify-center rounded-full">
+                        <svg class="h-[18px] w-[18px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 1 0 18Z" fill="currentColor"/></svg>
+                    </button>
+                    <div id="theme-menu" role="menu" aria-label="Theme" hidden class="absolute right-0 top-full mt-2 z-10 w-36 p-1 rounded-xl">
+                        <button type="button" role="menuitemradio" tabindex="-1" data-value="light" class="theme-item flex items-center gap-2.5 w-full h-10 px-2.5 rounded-lg text-[13px] text-left">
+                            <span class="swatch h-4 w-4 rounded-full shrink-0" style="--a: #dff2f6; --b: #0d6e86"></span>
+                            <span class="flex-1">Light</span>
+                            <svg class="check h-4 w-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>
+                        </button>
+                        <button type="button" role="menuitemradio" tabindex="-1" data-value="dark" class="theme-item flex items-center gap-2.5 w-full h-10 px-2.5 rounded-lg text-[13px] text-left">
+                            <span class="swatch h-4 w-4 rounded-full shrink-0" style="--a: #121b2c; --b: #74bce6"></span>
+                            <span class="flex-1">Dark</span>
+                            <svg class="check h-4 w-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>
+                        </button>
+                        <button type="button" role="menuitemradio" tabindex="-1" data-value="neon" class="theme-item flex items-center gap-2.5 w-full h-10 px-2.5 rounded-lg text-[13px] text-left">
+                            <span class="swatch h-4 w-4 rounded-full shrink-0" style="--a: #05070a; --b: #00e5ff"></span>
+                            <span class="flex-1">Neon</span>
+                            <svg class="check h-4 w-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>
+                        </button>
+                    </div>
+                </div>
                 <button id="toggle-mic-btn" type="button"
                     class="inline-flex items-center gap-2 h-10 px-4 rounded-full text-[13px] font-medium transition-colors duration-200 shrink-0">
-                    <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 max-[374px]:hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                         <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/>
                         <path d="M19 10v2a7 7 0 0 1-14 0v-2"/>
                         <line x1="12" y1="19" x2="12" y2="22"/>
                     </svg>
                     <span id="btn-label">Start tuner</span>
                 </button>
+                </div>
             </header>
 
             <!-- Primary Readout & Pitch Evolution Canvas -->
@@ -320,14 +359,14 @@
                             <label for="sensitivity-slider" class="font-medium">Sensitivity</label>
                             <span id="sensitivity-val" class="text-soft">85%</span>
                         </div>
-                        <input type="range" id="sensitivity-slider" min="10" max="98" value="85" class="w-full">
+                        <input type="range" id="sensitivity-slider" min="10" max="98" value="85" autocomplete="off" class="w-full">
                     </div>
                     <div>
                         <div class="flex justify-between gap-2 mb-1">
                             <label for="tolerance-slider" class="font-medium">In-tune zone</label>
                             <span id="tolerance-val" class="text-soft">±5¢</span>
                         </div>
-                        <input type="range" id="tolerance-slider" min="2" max="15" value="5" class="w-full">
+                        <input type="range" id="tolerance-slider" min="2" max="15" value="5" autocomplete="off" class="w-full">
                     </div>
                 </section>
             </div>
@@ -565,7 +604,10 @@
             sensitivitySlider: document.getElementById('sensitivity-slider'),
             sensitivityVal: document.getElementById('sensitivity-val'),
             toleranceSlider: document.getElementById('tolerance-slider'),
-            toleranceVal: document.getElementById('tolerance-val')
+            toleranceVal: document.getElementById('tolerance-val'),
+            themePicker: document.getElementById('theme-picker'),
+            themeBtn: document.getElementById('theme-btn'),
+            themeMenu: document.getElementById('theme-menu')
         };
 
         const evoCtx = el.evoCanvas.getContext('2d');
@@ -578,10 +620,23 @@
             ['good', 'near', 'off', 'zone', 'grid', 'soft', 'mute', 'panel'].forEach(name => {
                 palette[name] = css.getPropertyValue(`--${name}`).trim();
             });
+            palette.font = getComputedStyle(document.body).fontFamily;
+        }
+
+        const themeItems = [...el.themeMenu.children];
+        function markTheme() {
+            themeItems.forEach(item => item.setAttribute('aria-checked', item.dataset.value === document.documentElement.dataset.theme));
+        }
+
+        function openThemeMenu(open) {
+            el.themeMenu.hidden = !open;
+            el.themeBtn.setAttribute('aria-expanded', open);
+            if (open) themeItems.find(item => item.ariaChecked === 'true').focus();
         }
 
         function refreshTheme() {
             applyTheme();
+            markTheme();
             readPalette();
             drawEvolutionGraph(performance.now());
         }
@@ -729,7 +784,7 @@
 
         function updateMicUI(active) {
             el.tuner.dataset.mic = active ? 'on' : 'off';
-            el.statusText.textContent = active ? 'Listening' : 'Microphone off';
+            el.statusText.textContent = active ? 'Listening' : 'Mic off';
             el.btnLabel.textContent = active ? 'Stop' : 'Start tuner';
         }
 
@@ -1079,7 +1134,7 @@
                     evoCtx.stroke();
 
                     evoCtx.fillStyle = `rgb(${palette.soft})`;
-                    evoCtx.font = '11px "Hanken Grotesk", system-ui, sans-serif';
+                    evoCtx.font = `11px ${palette.font}`;
                     evoCtx.fillText(`-${sec}s`, 26, y - 4);
                 }
             }
@@ -1433,6 +1488,7 @@
         el.toleranceSlider.addEventListener('input', (e) => {
             inTuneTolerance = parseInt(e.target.value, 10);
             el.toleranceVal.textContent = `±${inTuneTolerance}¢`;
+            drawEvolutionGraph(performance.now()); // the main loop only redraws while the tuner is on
         });
 
         el.drawing.addEventListener('click', (e) => {
@@ -1449,17 +1505,37 @@
         window.addEventListener('resize', resizeEvolutionCanvas);
         document.fonts.ready.then(() => drawEvolutionGraph(performance.now())); // redraw labels in the web font
 
-        document.querySelectorAll('#theme-switch input').forEach(input => {
-            input.checked = input.value === themeChoice;
-            input.addEventListener('change', () => {
-                themeChoice = input.value;
-                try { localStorage.setItem('tuner-theme', themeChoice); } catch {}
-                refreshTheme();
-            });
+        el.themeBtn.addEventListener('click', () => openThemeMenu(el.themeMenu.hidden));
+        el.themeMenu.addEventListener('click', (e) => {
+            const item = e.target.closest('.theme-item');
+            if (!item) return;
+            themeChoice = item.dataset.value;
+            try { localStorage.setItem('tuner-theme', themeChoice); } catch {}
+            refreshTheme();
+            openThemeMenu(false);
+            el.themeBtn.focus();
+        });
+        el.themeMenu.addEventListener('keydown', (e) => {
+            const idx = themeItems.indexOf(document.activeElement);
+            const last = themeItems.length - 1;
+            const next = { ArrowDown: idx === last ? 0 : idx + 1, ArrowUp: idx <= 0 ? last : idx - 1, Home: 0, End: last }[e.key];
+            if (next !== undefined) {
+                e.preventDefault(); // the arrows would scroll the page
+                themeItems[next].focus();
+            } else if (e.key === 'Escape') {
+                openThemeMenu(false);
+                el.themeBtn.focus();
+            } else if (e.key === 'Tab') {
+                openThemeMenu(false);
+            }
+        });
+        document.addEventListener('pointerdown', (e) => {
+            if (!el.themePicker.contains(e.target)) openThemeMenu(false);
         });
         systemDark.addEventListener('change', refreshTheme);
 
         // Init
+        markTheme();
         readPalette();
         updateSensitivityFromSlider(85);
         resizeEvolutionCanvas();
