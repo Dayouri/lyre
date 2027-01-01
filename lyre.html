@@ -115,7 +115,45 @@
         }
         .choice:hover { border-color: rgb(var(--mute)); color: rgb(var(--ink)); }
         .choice[aria-pressed="true"] { background: rgb(var(--pick)); border-color: rgb(var(--pick)); color: rgb(var(--ink)); font-weight: 600; }
-        .choice[data-active] { background: rgb(var(--raised)); border-color: var(--state); color: var(--state); }
+
+        /* Tunings belong to the chosen instrument, so they look lighter than the instrument buttons */
+        .tuning {
+            color: rgb(var(--soft));
+            border-bottom: 2px solid transparent;
+            transition: border-color 0.15s ease, color 0.15s ease;
+        }
+        .tuning:hover { color: rgb(var(--ink)); }
+        .tuning[aria-pressed="true"] { color: rgb(var(--ink)); border-color: rgb(var(--accent)); font-weight: 600; }
+
+        /* Instrument drawing */
+        #instrument-drawing .wood { fill: rgb(var(--raised)); stroke: rgb(var(--track)); stroke-width: 1.5; stroke-linejoin: round; }
+        #instrument-drawing .fret, #instrument-drawing .shaft { stroke: rgb(var(--track)); stroke-width: 2; }
+        #instrument-drawing .shaft { stroke-width: 6; }
+        #instrument-drawing .nut { fill: rgb(var(--soft)); }
+
+        .string { --string: rgb(var(--mute)); cursor: pointer; outline: none; -webkit-tap-highlight-color: transparent; }
+        .string .wire { stroke: var(--string); stroke-linecap: round; transition: stroke 0.15s ease; }
+        .string .post { fill: rgb(var(--raised)); stroke: var(--string); stroke-width: 2.5; transition: stroke 0.15s ease; }
+        .string .knob { fill: rgb(var(--raised)); stroke: var(--string); stroke-width: 1.5; transition: fill 0.15s ease, stroke 0.15s ease; }
+        .string .note { fill: rgb(var(--ink)); font-size: 15px; font-weight: 600; text-anchor: middle; dominant-baseline: central; user-select: none; -webkit-user-select: none; }
+        #instrument-drawing .hint { fill: rgb(var(--soft)); font-size: 13px; text-anchor: middle; }
+        .string .hit { stroke: transparent; fill: transparent; pointer-events: all; }
+        @media (hover: hover) {
+            .string:hover { --string: rgb(var(--soft)); }
+            .string:hover .knob { fill: rgb(var(--pick)); }
+        }
+        .string[data-playing] { --string: rgb(var(--accent)); }
+        .string[data-playing] .knob { fill: rgb(var(--accent)); }
+        .string[data-playing] .note { fill: rgb(var(--onaccent)); }
+        .string[data-active] { --string: var(--state); }
+        .string[data-active] .knob { fill: var(--state); }
+        .string[data-active] .note { fill: rgb(var(--panel)); }
+        .string:focus-visible .focus-ring { stroke: rgb(var(--accent)); }
+        .string .focus-ring { fill: none; stroke: transparent; stroke-width: 2; }
+        .string[data-playing] .speaking { animation: ring 0.09s linear 9 alternate; }
+        @keyframes ring { from { transform: translateX(-1.5px); } to { transform: translateX(1.5px); } }
+
+        [hidden] { display: none !important; }
 
         .theme-option { color: rgb(var(--soft)); transition: background-color 0.15s ease, color 0.15s ease; }
         .theme-option:hover { color: rgb(var(--ink)); }
@@ -158,7 +196,7 @@
         }
 
         @media (prefers-reduced-motion: reduce) {
-            * { transition: none !important; }
+            * { transition: none !important; animation: none !important; }
         }
     </style>
 </head>
@@ -185,8 +223,10 @@
             </label>
         </fieldset>
 
-        <div id="tuner" data-state="idle" data-mic="off" class="w-full max-w-md bg-panel rounded-[20px] overflow-hidden shadow-[0_24px_60px_-28px_rgba(8,48,66,0.35)]">
+        <div id="tuner" data-state="idle" data-mic="off" class="w-full max-w-md lg:max-w-[880px] lg:grid lg:grid-cols-2 lg:grid-rows-[auto_1fr] bg-panel rounded-[20px] overflow-hidden shadow-[0_24px_60px_-28px_rgba(8,48,66,0.35)]">
 
+            <!-- Meter: header, readout and graph -->
+            <div class="min-w-0">
             <!-- Header Bar -->
             <header class="flex items-center justify-between gap-3 px-5 sm:px-6 pt-5">
                 <div>
@@ -265,22 +305,19 @@
                 </div>
             </section>
 
-            <div class="px-5 sm:px-6 pt-6 pb-6 space-y-6">
-                <!-- Tuning Presets -->
-                <section>
-                    <h2 class="text-[13px] font-medium mb-2">Tuning</h2>
-                    <div id="preset-buttons" class="grid grid-cols-3 gap-2"></div>
-                </section>
+            </div>
 
-                <!-- Instrument Strings -->
-                <section>
-                    <div class="flex items-baseline justify-between text-[13px] mb-2">
-                        <h2 class="font-medium">Strings</h2>
-                        <span id="strings-hint" class="text-soft">Tap to hear the tone</span>
-                    </div>
-                    <div id="string-pills" class="flex gap-1.5 min-h-[52px]"></div>
-                </section>
+            <!-- Instrument: beside the meter on wide screens, under it on narrow ones -->
+            <section aria-label="Instrument" class="min-w-0 flex flex-col mt-5 lg:mt-0 lg:col-start-2 lg:row-start-1 lg:row-span-2 bg-well border-y lg:border-y-0 lg:border-l border-line">
+                <div class="px-5 sm:px-6 pt-5">
+                    <div id="instrument-buttons" role="group" aria-label="Instrument" class="grid grid-cols-4 gap-1.5"></div>
+                    <div id="tuning-buttons" role="group" aria-label="Guitar tuning" class="flex justify-center gap-6 mt-2"></div>
+                </div>
+                <svg id="instrument-drawing" role="group" viewBox="0 0 360 390" class="w-full max-w-[400px] mx-auto mt-auto pt-3"></svg>
+                <p id="chromatic-hint" class="m-auto max-w-[17rem] px-5 py-10 text-center text-[15px] text-soft">Play any note and the tuner names it. Choose an instrument to tune string by string.</p>
+            </section>
 
+            <div class="px-5 sm:px-6 py-6 lg:self-end">
                 <!-- Sensitivity & Tolerance Controls -->
                 <section class="grid grid-cols-2 gap-6 text-[13px]">
                     <div>
@@ -307,70 +344,122 @@
         // ==================== CONFIGURATION & TUNINGS ====================
         const NOTE_NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
 
-        const TUNING_PRESETS = [
-            { id: 'chromatic', name: 'Chromatic', strings: [] },
+        // Strings go from left to right as seen from the front, with the headstock up
+        const INSTRUMENTS = [
             {
-                id: 'guitar-std',
-                name: 'Guitar Std',
-                voice: 'guitar',
-                strings: [
-                    { label: 'E2', freq: 82.41 },
-                    { label: 'A2', freq: 110.00 },
-                    { label: 'D3', freq: 146.83 },
-                    { label: 'G3', freq: 196.00 },
-                    { label: 'B3', freq: 246.94 },
-                    { label: 'E4', freq: 329.63 }
+                id: 'guitar',
+                name: 'Guitar',
+                tunings: [
+                    {
+                        id: 'standard',
+                        name: 'Standard',
+                        strings: [
+                            { label: 'E2', freq: 82.41 },
+                            { label: 'A2', freq: 110.00 },
+                            { label: 'D3', freq: 146.83 },
+                            { label: 'G3', freq: 196.00 },
+                            { label: 'B3', freq: 246.94 },
+                            { label: 'E4', freq: 329.63 }
+                        ]
+                    },
+                    {
+                        id: 'drop-d',
+                        name: 'Drop D',
+                        strings: [
+                            { label: 'D2', freq: 73.42 },
+                            { label: 'A2', freq: 110.00 },
+                            { label: 'D3', freq: 146.83 },
+                            { label: 'G3', freq: 196.00 },
+                            { label: 'B3', freq: 246.94 },
+                            { label: 'E4', freq: 329.63 }
+                        ]
+                    },
+                    {
+                        id: 'open-g',
+                        name: 'Open G',
+                        strings: [
+                            { label: 'D2', freq: 73.42 },
+                            { label: 'G2', freq: 98.00 },
+                            { label: 'D3', freq: 146.83 },
+                            { label: 'G3', freq: 196.00 },
+                            { label: 'B3', freq: 246.94 },
+                            { label: 'D4', freq: 293.66 }
+                        ]
+                    }
                 ]
             },
             {
-                id: 'drop-d',
-                name: 'Drop D',
-                voice: 'guitar',
-                strings: [
-                    { label: 'D2', freq: 73.42 },
-                    { label: 'A2', freq: 110.00 },
-                    { label: 'D3', freq: 146.83 },
-                    { label: 'G3', freq: 196.00 },
-                    { label: 'B3', freq: 246.94 },
-                    { label: 'E4', freq: 329.63 }
-                ]
-            },
-            {
-                id: 'open-g',
-                name: 'Open G',
-                voice: 'guitar',
-                strings: [
-                    { label: 'D2', freq: 73.42 },
-                    { label: 'G2', freq: 98.00 },
-                    { label: 'D3', freq: 146.83 },
-                    { label: 'G3', freq: 196.00 },
-                    { label: 'B3', freq: 246.94 },
-                    { label: 'D4', freq: 293.66 }
-                ]
-            },
-            {
-                id: 'bass-4',
-                name: 'Bass 4-Str',
-                voice: 'bass',
-                strings: [
-                    { label: 'E1', freq: 41.20 },
-                    { label: 'A1', freq: 55.00 },
-                    { label: 'D2', freq: 73.42 },
-                    { label: 'G2', freq: 98.00 }
-                ]
+                id: 'bass',
+                name: 'Bass',
+                tunings: [{
+                    id: 'standard',
+                    name: 'Standard',
+                    strings: [
+                        { label: 'E1', freq: 41.20 },
+                        { label: 'A1', freq: 55.00 },
+                        { label: 'D2', freq: 73.42 },
+                        { label: 'G2', freq: 98.00 }
+                    ]
+                }]
             },
             {
                 id: 'ukulele',
                 name: 'Ukulele',
-                voice: 'ukulele',
+                tunings: [{
+                    id: 'standard',
+                    name: 'Standard',
+                    strings: [
+                        { label: 'G4', freq: 392.00 },
+                        { label: 'C4', freq: 261.63 },
+                        { label: 'E4', freq: 329.63 },
+                        { label: 'A4', freq: 440.00 }
+                    ]
+                }]
+            },
+            { id: 'chromatic', name: 'Chromatic', tunings: [] }
+        ];
+
+        // How each instrument is drawn, in the units of the SVG viewBox (360 x 390)
+        //   head: headstock outline, ending at the nut (y = 240)    neck: left and right edges
+        //   frets: y positions
+        //   strings: x at the nut, post (where the string winds), knob centre, thickness
+        const DRAWINGS = {
+            guitar: {
+                head: 'M108 240 C108 222 90 222 88 204 L82 46 C82 32 92 28 106 30 C134 34 160 32 180 20 C200 32 226 34 254 30 C268 28 278 32 278 46 L272 204 C270 222 252 222 252 240 Z',
+                neck: [108, 252],
+                frets: [306, 368],
                 strings: [
-                    { label: 'G4', freq: 392.00 },
-                    { label: 'C4', freq: 261.63 },
-                    { label: 'E4', freq: 329.63 },
-                    { label: 'A4', freq: 440.00 }
+                    { x: 120, post: [116, 190], knob: [46, 190], width: 4 },
+                    { x: 144, post: [116, 130], knob: [44, 130], width: 3.4 },
+                    { x: 168, post: [116, 70], knob: [42, 70], width: 2.8 },
+                    { x: 192, post: [244, 70], knob: [318, 70], width: 2.2 },
+                    { x: 216, post: [244, 130], knob: [316, 130], width: 1.8 },
+                    { x: 240, post: [244, 190], knob: [314, 190], width: 1.5 }
+                ]
+            },
+            bass: {
+                head: 'M117 240 C117 226 97 222 104 203 L205 41 C216 20 262 14 270 44 C276 70 251 90 247 130 C244 170 243 200 243 240 Z',
+                neck: [117, 243],
+                frets: [318],
+                strings: [
+                    { x: 135, post: [135, 192], knob: [66, 192], width: 5.5 },
+                    { x: 165, post: [165, 144], knob: [96, 144], width: 4.7 },
+                    { x: 195, post: [195, 96], knob: [126, 96], width: 3.9 },
+                    { x: 225, post: [225, 48], knob: [156, 48], width: 3.2 }
+                ]
+            },
+            ukulele: {
+                head: 'M117 240 C117 222 98 220 96 202 L92 66 C92 50 104 46 118 50 C142 57 160 48 180 48 C200 48 218 57 242 50 C256 46 268 50 268 66 L264 202 C262 220 243 222 243 240 Z',
+                neck: [117, 243],
+                frets: [290, 337, 381],
+                strings: [
+                    { x: 135, post: [124, 182], knob: [54, 182], width: 2.2 },
+                    { x: 165, post: [124, 100], knob: [52, 100], width: 3 },
+                    { x: 195, post: [236, 100], knob: [308, 100], width: 2.6 },
+                    { x: 225, post: [236, 182], knob: [306, 182], width: 2 }
                 ]
             }
-        ];
+        };
 
         // How each instrument's reference tone sounds
         //   seconds: total length          ring: decay time of the lowest overtones, in seconds
@@ -393,7 +482,8 @@
         let isRunning = false;
         let isStarting = false;     // waiting for mic permission
         let refToneEndTime = 0;     // detection is paused until then
-        let activePresetId = 'chromatic';
+        let activeInstrumentId = 'guitar';
+        let activeTuningId = 'standard'; // kept when switching instruments, so guitar reopens in its last tuning
         let inTuneTolerance = 5;    // cents
         let sensitivityPct = 85;    // 10..98% (maps to very low RMS floor so decaying notes sustain)
         let rmsStartThreshold = 0.0022;
@@ -428,9 +518,10 @@
             signalBar: document.getElementById('signal-bar'),
             gateMarker: document.getElementById('gate-marker'),
             signalDb: document.getElementById('signal-db'),
-            stringPills: document.getElementById('string-pills'),
-            stringsHint: document.getElementById('strings-hint'),
-            presetButtons: document.getElementById('preset-buttons'),
+            instrumentButtons: document.getElementById('instrument-buttons'),
+            tuningButtons: document.getElementById('tuning-buttons'),
+            drawing: document.getElementById('instrument-drawing'),
+            chromaticHint: document.getElementById('chromatic-hint'),
             sensitivitySlider: document.getElementById('sensitivity-slider'),
             sensitivityVal: document.getElementById('sensitivity-val'),
             toleranceSlider: document.getElementById('tolerance-slider'),
@@ -754,13 +845,13 @@
 
         // ==================== PITCH & CENT CALCULATIONS ====================
         function analyzePitch(freq) {
-            const preset = TUNING_PRESETS.find(p => p.id === activePresetId);
+            const tuning = getActiveTuning();
 
-            if (preset && preset.strings.length > 0) {
+            if (tuning) {
                 let chosenIdx = 0;
                 let minCentsAbs = Infinity;
 
-                preset.strings.forEach((s, idx) => {
+                tuning.strings.forEach((s, idx) => {
                     const centsDiff = Math.abs(1200 * Math.log2(freq / s.freq));
                     if (centsDiff < minCentsAbs) {
                         minCentsAbs = centsDiff;
@@ -768,7 +859,7 @@
                     }
                 });
 
-                const target = preset.strings[chosenIdx];
+                const target = tuning.strings[chosenIdx];
                 const cents = 1200 * Math.log2(freq / target.freq);
                 const noteLetter = target.label.replace(/[0-9]/g, '');
                 const octave = target.label.replace(/[^0-9]/g, '');
@@ -780,7 +871,7 @@
                     targetFreq: target.freq,
                     cents: cents,
                     stringIndex: chosenIdx,
-                    stringLabel: `String ${preset.strings.length - chosenIdx} (${target.label})`
+                    stringLabel: `String ${tuning.strings.length - chosenIdx} (${target.label})`
                 };
             }
 
@@ -985,7 +1076,7 @@
                 el.guidancePill.textContent = info.cents < 0 ? 'Too flat ↑' : 'Too sharp ↓';
             }
 
-            highlightActiveStringPill(info.stringIndex);
+            highlightActiveString(info.stringIndex);
         }
 
         function resetDisplay() {
@@ -999,7 +1090,7 @@
             el.sustainBadge.textContent = '0.0s';
             el.centsReadout.textContent = '0¢';
             el.guidancePill.textContent = isRunning ? 'Pluck a string' : 'Start, then pluck a note';
-            highlightActiveStringPill(null);
+            highlightActiveString(null);
         }
 
         function updateSignalMeter(rms) {
@@ -1007,55 +1098,104 @@
             el.signalDb.textContent = `${(rms * 100).toFixed(1)}%`;
         }
 
-        // ==================== PRESETS & STRING PILLS ====================
-        function renderPresets() {
-            el.presetButtons.innerHTML = '';
-            TUNING_PRESETS.forEach(preset => {
-                const isActive = preset.id === activePresetId;
+        // ==================== INSTRUMENT, TUNING & DRAWING ====================
+        function getActiveInstrument() {
+            return INSTRUMENTS.find(i => i.id === activeInstrumentId);
+        }
+
+        // Undefined in chromatic mode
+        function getActiveTuning() {
+            const { tunings } = getActiveInstrument();
+            return tunings.find(t => t.id === activeTuningId) || tunings[0];
+        }
+
+        function renderChoices(container, items, className, onPick) {
+            container.replaceChildren(...items.map(item => {
                 const btn = document.createElement('button');
                 btn.type = 'button';
-                btn.textContent = preset.name;
-                btn.className = 'choice h-10 px-2 text-[13px]';
-                btn.setAttribute('aria-pressed', isActive);
+                btn.textContent = item.name;
+                btn.className = className;
+                btn.dataset.id = item.id;
                 btn.onclick = () => {
-                    activePresetId = preset.id;
+                    onPick(item.id);
                     pitchHistory.length = 0; // old points are relative to the old targets
-                    renderPresets();
-                    renderStringPills();
+                    renderInstrument();
                 };
-                el.presetButtons.appendChild(btn);
-            });
+                return btn;
+            }));
         }
 
-        function renderStringPills() {
-            const preset = TUNING_PRESETS.find(p => p.id === activePresetId);
-            el.stringsHint.hidden = preset.strings.length === 0;
-            el.stringPills.innerHTML = '';
-
-            if (!preset || preset.strings.length === 0) {
-                el.stringPills.innerHTML = `<p class="text-[13px] text-soft">Chromatic mode detects any note. Choose an instrument tuning to see its strings.</p>`;
-                el.targetBadge.textContent = 'Chromatic';
-                return;
-            }
-
-            preset.strings.forEach((str, idx) => {
-                const pill = document.createElement('button');
-                pill.type = 'button';
-                pill.dataset.idx = idx;
-                pill.innerHTML = `<span class="block text-[15px] font-medium text-ink">${str.label}</span><span class="block text-[11px]">${Math.round(str.freq)} Hz</span>`;
-                pill.className = 'string-pill choice flex-1 min-w-0 h-[52px] leading-tight';
-                pill.onclick = () => {
-                    playReferenceTone(str.freq, preset.voice);
-                    el.targetFreq.textContent = `${str.freq.toFixed(2)} Hz`;
-                    el.targetBadge.textContent = `Reference ${str.label}`;
-                };
-                el.stringPills.appendChild(pill);
-            });
+        function markPressed(container, id) {
+            [...container.children].forEach(btn => btn.setAttribute('aria-pressed', btn.dataset.id === id));
         }
 
-        function highlightActiveStringPill(activeIdx) {
-            el.stringPills.querySelectorAll('.string-pill').forEach(pill => {
-                pill.toggleAttribute('data-active', parseInt(pill.dataset.idx, 10) === activeIdx);
+        function renderInstrument() {
+            const instrument = getActiveInstrument();
+            const tuning = getActiveTuning();
+
+            markPressed(el.instrumentButtons, instrument.id);
+            markPressed(el.tuningButtons, tuning?.id);
+            el.tuningButtons.hidden = instrument.tunings.length < 2;
+            el.drawing.toggleAttribute('hidden', !tuning);
+            el.chromaticHint.hidden = Boolean(tuning);
+            el.targetBadge.textContent = instrument.name;
+            el.targetFreq.textContent = '--.- Hz';
+            el.drawing.innerHTML = tuning ? drawInstrument(DRAWINGS[instrument.id], tuning.strings) : '';
+            el.drawing.setAttribute('aria-label', `${instrument.name} strings`);
+        }
+
+        function drawInstrument(shape, strings) {
+            const [left, right] = shape.neck;
+            const shafts = shape.strings.map(({ post, knob }) =>
+                `<path class="shaft" d="M${post[0]} ${post[1]}H${knob[0]}"/>`).join('');
+            const frets = shape.frets.map(y => `<path class="fret" d="M${left} ${y}H${right}"/>`).join('');
+
+            // Each string and its machine head form one button
+            const buttons = shape.strings.map(({ x, post: [px, py], knob: [kx, ky], width }, idx) => {
+                const { label, freq } = strings[idx];
+                return `
+                    <g class="string" role="button" tabindex="0" data-idx="${idx}" aria-label="String ${strings.length - idx}, ${label}, ${Math.round(freq)} Hz. Play the tone">
+                        <path class="hit" stroke-width="${shape.strings[1].x - shape.strings[0].x}" d="M${x} 240V390"/>
+                        <path class="hit" stroke-width="16" d="M${x} 240L${px} ${py}"/>
+                        <rect class="hit" x="${Math.min(kx - 30, px - 12)}" y="${ky - 24}" width="${Math.abs(px - kx) + 42}" height="48"/>
+                        <path class="wire" stroke-width="${width}" d="M${x} 240L${px} ${py}"/>
+                        <path class="wire speaking" stroke-width="${width}" d="M${x} 240V400"/>
+                        <circle class="post" cx="${px}" cy="${py}" r="6.5"/>
+                        <rect class="focus-ring" x="${kx - 28}" y="${ky - 21}" width="56" height="42" rx="18"/>
+                        <rect class="knob" x="${kx - 24}" y="${ky - 17}" width="48" height="34" rx="14"/>
+                        <text class="note" x="${kx}" y="${ky}">${label}</text>
+                    </g>`;
+            }).join('');
+
+            return `
+                ${shafts}
+                <path class="wood" d="${shape.head}"/>
+                <path class="wood" d="M${left} 240V400H${right}V240Z"/>
+                ${frets}
+                ${buttons}
+                <text class="hint" y="330"><tspan x="${left / 2}">Tap a string</tspan><tspan x="${left / 2}" dy="17">to hear it</tspan></text>
+                <rect class="nut" x="${left - 2}" y="237" width="${right - left + 4}" height="6" rx="2" pointer-events="none"/>`;
+        }
+
+        let playingTimer = 0;
+        function playString(stringEl) {
+            const str = getActiveTuning().strings[stringEl.dataset.idx];
+            playReferenceTone(str.freq, activeInstrumentId);
+            el.targetFreq.textContent = `${str.freq.toFixed(2)} Hz`;
+            el.targetBadge.textContent = `Reference ${str.label}`;
+
+            // Show which string is sounding until its tone ends
+            const clear = () => el.drawing.querySelectorAll('[data-playing]').forEach(g => g.removeAttribute('data-playing'));
+            clear();
+            stringEl.getBoundingClientRect(); // restarts the vibration when the same string is tapped again
+            stringEl.setAttribute('data-playing', '');
+            clearTimeout(playingTimer);
+            playingTimer = setTimeout(clear, VOICES[activeInstrumentId].seconds * 1000);
+        }
+
+        function highlightActiveString(activeIdx) {
+            el.drawing.querySelectorAll('.string').forEach(g => {
+                g.toggleAttribute('data-active', Number(g.dataset.idx) === activeIdx);
             });
         }
 
@@ -1127,6 +1267,17 @@
             el.toleranceVal.textContent = `±${inTuneTolerance}¢`;
         });
 
+        el.drawing.addEventListener('click', (e) => {
+            const stringEl = e.target.closest('.string');
+            if (stringEl) playString(stringEl);
+        });
+        el.drawing.addEventListener('keydown', (e) => {
+            const stringEl = e.target.closest('.string');
+            if (!stringEl || e.repeat || (e.key !== 'Enter' && e.key !== ' ')) return;
+            e.preventDefault(); // Space would scroll the page
+            playString(stringEl);
+        });
+
         window.addEventListener('resize', resizeEvolutionCanvas);
         document.fonts.ready.then(() => drawEvolutionGraph(performance.now())); // redraw labels in the web font
 
@@ -1144,8 +1295,9 @@
         readPalette();
         updateSensitivityFromSlider(85);
         resizeEvolutionCanvas();
-        renderPresets();
-        renderStringPills();
+        renderChoices(el.instrumentButtons, INSTRUMENTS, 'choice h-10 text-[13px]', id => { activeInstrumentId = id; });
+        renderChoices(el.tuningButtons, INSTRUMENTS[0].tunings, 'tuning h-10 px-1 text-[13px]', id => { activeTuningId = id; });
+        renderInstrument();
     </script>
 </body>
 </html>
