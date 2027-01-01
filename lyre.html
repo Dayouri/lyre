@@ -1,0 +1,1063 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Pro Tuner — Pitch Trajectory & Chromatic Tuner</title>
+    <script>
+        // Runs before first paint so the page never flashes the wrong theme.
+        // The choice is 'system' (default), 'light' or 'dark'.
+        const systemDark = matchMedia('(prefers-color-scheme: dark)');
+        let themeChoice = 'system';
+        try { themeChoice = localStorage.getItem('tuner-theme') || 'system'; } catch {}
+
+        function applyTheme() {
+            const dark = themeChoice === 'dark' || (themeChoice === 'system' && systemDark.matches);
+            document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+        }
+        applyTheme();
+    </script>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;500;600&display=swap" rel="stylesheet">
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['"Hanken Grotesk"', 'system-ui', 'sans-serif'],
+                    },
+                    colors: {
+                        page: 'rgb(var(--page) / <alpha-value>)',
+                        panel: 'rgb(var(--panel) / <alpha-value>)', // tuner body
+                        well: 'rgb(var(--well) / <alpha-value>)', // graph area
+                        line: 'rgb(var(--line) / <alpha-value>)', // hairlines
+                        track: 'rgb(var(--track) / <alpha-value>)', // slider and meter tracks
+                        soft: 'rgb(var(--soft) / <alpha-value>)', // secondary text
+                        ink: 'rgb(var(--ink) / <alpha-value>)', // primary text
+                        accent: 'rgb(var(--accent) / <alpha-value>)', // main button, sliders, meter
+                    }
+                }
+            }
+        }
+    </script>
+    <style>
+        /* Theme colours as RGB channels, so Tailwind and the canvas can add opacity.
+           good / near / off are only used for tuning state. */
+        :root {
+            color-scheme: light;
+            --page: 223 242 246;
+            --panel: 251 254 255;
+            --well: 238 249 251;
+            --raised: 255 255 255;
+            --line: 197 228 235;
+            --track: 185 221 230;
+            --mute: 125 188 203;
+            --soft: 47 102 120;
+            --ink: 10 53 70;
+            --accent: 13 110 134;
+            --onaccent: 245 253 255;
+            --pick: 205 234 240;
+            --good: 21 121 74;
+            --near: 149 92 0;
+            --off: 192 53 76;
+            --zone: 208 242 221;
+            --grid: 211 235 240;
+        }
+        :root[data-theme="dark"] {
+            color-scheme: dark;
+            --page: 18 27 44;
+            --panel: 27 39 60;
+            --well: 22 33 53;
+            --raised: 37 52 78;
+            --line: 43 59 87;
+            --track: 53 73 103;
+            --mute: 93 119 156;
+            --soft: 160 180 208;
+            --ink: 233 240 250;
+            --accent: 116 188 230;
+            --onaccent: 13 28 46;
+            --pick: 42 68 100;
+            --good: 95 208 160;
+            --near: 237 189 98;
+            --off: 242 138 148;
+            --zone: 29 63 72;
+            --grid: 37 52 77;
+        }
+
+        #tuner { --state: rgb(var(--soft)); font-variant-numeric: tabular-nums; }
+        #tuner[data-state="in"]   { --state: rgb(var(--good)); }
+        #tuner[data-state="near"] { --state: rgb(var(--near)); }
+        #tuner[data-state="off"]  { --state: rgb(var(--off)); }
+
+        #note-name, #note-octave, #cents-readout, #guidance-pill {
+            color: var(--state);
+            transition: color 0.15s ease;
+        }
+        #tuner[data-state="idle"] #note-name { color: rgb(var(--mute)); }
+        #tuner[data-state="idle"] #cents-readout { display: none; }
+
+        #status-led { background: rgb(var(--mute)); }
+        #tuner[data-mic="on"] #status-led { background: rgb(var(--good)); }
+        #tuner[data-mic="error"] #status-led { background: rgb(var(--off)); }
+
+        #toggle-mic-btn { background: rgb(var(--accent)); color: rgb(var(--onaccent)); border: 1px solid rgb(var(--accent)); }
+        #toggle-mic-btn:hover { background: rgb(var(--accent) / 0.88); }
+        #tuner[data-mic="on"] #toggle-mic-btn { background: transparent; color: rgb(var(--ink)); border-color: rgb(var(--mute)); }
+        #tuner[data-mic="on"] #toggle-mic-btn:hover { background: rgb(var(--well)); }
+
+        .choice {
+            border: 1px solid rgb(var(--line));
+            border-radius: 10px;
+            color: rgb(var(--soft));
+            transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+        }
+        .choice:hover { border-color: rgb(var(--mute)); color: rgb(var(--ink)); }
+        .choice[aria-pressed="true"] { background: rgb(var(--pick)); border-color: rgb(var(--pick)); color: rgb(var(--ink)); font-weight: 600; }
+        .choice[data-active] { background: rgb(var(--raised)); border-color: var(--state); color: var(--state); }
+
+        .theme-option { color: rgb(var(--soft)); transition: background-color 0.15s ease, color 0.15s ease; }
+        .theme-option:hover { color: rgb(var(--ink)); }
+        .theme-option:has(:checked) { background: rgb(var(--panel)); color: rgb(var(--ink)); }
+        .theme-option:has(:focus-visible) { outline: 2px solid rgb(var(--accent)); outline-offset: 2px; }
+
+        button:focus-visible, input[type=range]:focus-visible {
+            outline: 2px solid rgb(var(--accent));
+            outline-offset: 3px;
+        }
+
+        input[type=range] {
+            -webkit-appearance: none;
+            appearance: none;
+            height: 20px;
+            background: transparent;
+            border-radius: 999px;
+            cursor: pointer;
+        }
+        input[type=range]::-webkit-slider-runnable-track { height: 3px; border-radius: 999px; background: rgb(var(--track)); }
+        input[type=range]::-moz-range-track { height: 3px; border-radius: 999px; background: rgb(var(--track)); }
+        input[type=range]::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            appearance: none;
+            height: 16px;
+            width: 16px;
+            margin-top: -6.5px;
+            border-radius: 50%;
+            background: rgb(var(--accent));
+            border: 3px solid rgb(var(--panel));
+            box-shadow: 0 0 0 1px rgb(var(--accent));
+        }
+        input[type=range]::-moz-range-thumb {
+            height: 10px;
+            width: 10px;
+            border-radius: 50%;
+            background: rgb(var(--accent));
+            border: 3px solid rgb(var(--panel));
+            box-shadow: 0 0 0 1px rgb(var(--accent));
+        }
+
+        @media (prefers-reduced-motion: reduce) {
+            * { transition: none !important; }
+        }
+    </style>
+</head>
+<body class="bg-page text-ink min-h-screen w-full overflow-x-hidden font-sans antialiased selection:bg-ink/15">
+
+    <main class="min-h-screen flex flex-col items-center justify-center p-3 sm:p-6">
+        <!-- Theme switch -->
+        <fieldset id="theme-switch" class="relative flex gap-0.5 mb-3">
+            <legend class="sr-only">Theme</legend>
+            <label class="theme-option inline-flex items-center gap-1.5 h-9 px-3 rounded-full text-[13px] cursor-pointer">
+                <input type="radio" name="theme" value="system" class="sr-only">
+                <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>
+                System
+            </label>
+            <label class="theme-option inline-flex items-center gap-1.5 h-9 px-3 rounded-full text-[13px] cursor-pointer">
+                <input type="radio" name="theme" value="light" class="sr-only">
+                <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
+                Light
+            </label>
+            <label class="theme-option inline-flex items-center gap-1.5 h-9 px-3 rounded-full text-[13px] cursor-pointer">
+                <input type="radio" name="theme" value="dark" class="sr-only">
+                <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5Z"/></svg>
+                Dark
+            </label>
+        </fieldset>
+
+        <div id="tuner" data-state="idle" data-mic="off" class="w-full max-w-md bg-panel rounded-[20px] overflow-hidden shadow-[0_24px_60px_-28px_rgba(8,48,66,0.35)]">
+
+            <!-- Header Bar -->
+            <header class="flex items-center justify-between gap-3 px-5 sm:px-6 pt-5">
+                <div>
+                    <h1 class="text-[15px] font-semibold">Pro Tuner</h1>
+                    <p class="flex items-center gap-2 text-[13px] text-soft">
+                        <span id="status-led" class="h-1.5 w-1.5 rounded-full shrink-0 transition-colors duration-300"></span>
+                        <span id="status-text">Microphone off</span>
+                    </p>
+                </div>
+
+                <button id="toggle-mic-btn" type="button"
+                    class="inline-flex items-center gap-2 h-10 px-4 rounded-full text-[13px] font-medium transition-colors duration-200 shrink-0">
+                    <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/>
+                        <path d="M19 10v2a7 7 0 0 1-14 0v-2"/>
+                        <line x1="12" y1="19" x2="12" y2="22"/>
+                    </svg>
+                    <span id="btn-label">Start tuner</span>
+                </button>
+            </header>
+
+            <!-- Primary Readout & Pitch Evolution Canvas -->
+            <section>
+                <div class="px-5 sm:px-6 pt-5 pb-5 flex items-end justify-between gap-4">
+                    <!-- Note + Octave -->
+                    <div class="flex items-baseline select-none">
+                        <span id="note-name" class="text-[88px] leading-[0.85] font-medium tracking-[-0.05em]">–</span>
+                        <span id="note-octave" class="text-2xl ml-1.5"></span>
+                    </div>
+
+                    <!-- Guidance + Frequencies -->
+                    <div class="text-right">
+                        <div class="flex items-baseline justify-end gap-2.5">
+                            <span id="guidance-pill" class="text-[15px] font-medium">Start, then pluck a note</span>
+                            <span id="cents-readout" class="text-[15px] font-medium">0¢</span>
+                        </div>
+                        <div class="mt-1 text-[13px] text-soft">
+                            <span id="detected-freq" class="text-ink">--.- Hz</span>
+                            <span class="mx-0.5">of</span>
+                            <span id="target-freq">--.- Hz</span>
+                        </div>
+                        <div class="text-[13px] text-soft">
+                            <span id="target-string-badge">Chromatic</span>, held
+                            <span id="sustain-badge">0.0s</span>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="bg-well border-y border-line">
+                    <!-- Scale Ruler Header -->
+                    <!-- Positions match centsToX(): 20px padding on each side -->
+                    <div class="relative h-8 text-[11px] leading-8 text-soft select-none">
+                        <span class="absolute -translate-x-1/2" style="left: 20px">-50</span>
+                        <span class="absolute -translate-x-1/2" style="left: calc(25% + 10px)">-25</span>
+                        <span class="absolute -translate-x-1/2 text-ink font-semibold" style="left: 50%">0¢</span>
+                        <span class="absolute -translate-x-1/2" style="left: calc(75% - 10px)">+25</span>
+                        <span class="absolute -translate-x-1/2" style="left: calc(100% - 20px)">+50</span>
+                    </div>
+
+                    <!-- Scrolling Pitch Evolution Graph (GuitarTuna-Style) -->
+                    <div class="relative w-full h-52 sm:h-60">
+                        <canvas id="evolution-canvas" class="w-full h-full block"></canvas>
+                    </div>
+                </div>
+
+                <!-- Live Input Signal & Gate Bar -->
+                <div class="px-5 sm:px-6 pt-3.5 flex items-center gap-3 text-xs text-soft">
+                    <span class="shrink-0">Signal</span>
+                    <div class="relative flex-1 h-2.5 flex items-center">
+                        <div class="w-full h-[3px] bg-track rounded-full overflow-hidden">
+                            <div id="signal-bar" class="h-full w-0 bg-accent transition-all duration-75 rounded-full"></div>
+                        </div>
+                        <div id="gate-marker" class="absolute inset-y-0 w-0.5 rounded-full bg-soft" style="left: 12%;" title="Quietest sound the tuner reacts to"></div>
+                    </div>
+                    <span id="signal-db" class="w-10 text-right">0.0%</span>
+                </div>
+            </section>
+
+            <div class="px-5 sm:px-6 pt-6 pb-6 space-y-6">
+                <!-- Tuning Presets -->
+                <section>
+                    <h2 class="text-[13px] font-medium mb-2">Tuning</h2>
+                    <div id="preset-buttons" class="grid grid-cols-3 gap-2"></div>
+                </section>
+
+                <!-- Instrument Strings -->
+                <section>
+                    <div class="flex items-baseline justify-between text-[13px] mb-2">
+                        <h2 class="font-medium">Strings</h2>
+                        <span id="strings-hint" class="text-soft">Tap to hear the tone</span>
+                    </div>
+                    <div id="string-pills" class="flex gap-1.5 min-h-[52px]"></div>
+                </section>
+
+                <!-- Sensitivity & Tolerance Controls -->
+                <section class="grid grid-cols-2 gap-6 text-[13px]">
+                    <div>
+                        <div class="flex justify-between gap-2 mb-1">
+                            <label for="sensitivity-slider" class="font-medium">Sensitivity</label>
+                            <span id="sensitivity-val" class="text-soft">85%</span>
+                        </div>
+                        <input type="range" id="sensitivity-slider" min="10" max="98" value="85" class="w-full">
+                    </div>
+                    <div>
+                        <div class="flex justify-between gap-2 mb-1">
+                            <label for="tolerance-slider" class="font-medium">In-tune zone</label>
+                            <span id="tolerance-val" class="text-soft">±5¢</span>
+                        </div>
+                        <input type="range" id="tolerance-slider" min="2" max="15" value="5" class="w-full">
+                    </div>
+                </section>
+            </div>
+
+        </div>
+    </main>
+
+    <script>
+        // ==================== CONFIGURATION & TUNINGS ====================
+        const NOTE_NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
+
+        const TUNING_PRESETS = [
+            { id: 'chromatic', name: 'Chromatic', strings: [] },
+            {
+                id: 'guitar-std',
+                name: 'Guitar Std',
+                strings: [
+                    { label: 'E2', freq: 82.41 },
+                    { label: 'A2', freq: 110.00 },
+                    { label: 'D3', freq: 146.83 },
+                    { label: 'G3', freq: 196.00 },
+                    { label: 'B3', freq: 246.94 },
+                    { label: 'E4', freq: 329.63 }
+                ]
+            },
+            {
+                id: 'drop-d',
+                name: 'Drop D',
+                strings: [
+                    { label: 'D2', freq: 73.42 },
+                    { label: 'A2', freq: 110.00 },
+                    { label: 'D3', freq: 146.83 },
+                    { label: 'G3', freq: 196.00 },
+                    { label: 'B3', freq: 246.94 },
+                    { label: 'E4', freq: 329.63 }
+                ]
+            },
+            {
+                id: 'open-g',
+                name: 'Open G',
+                strings: [
+                    { label: 'D2', freq: 73.42 },
+                    { label: 'G2', freq: 98.00 },
+                    { label: 'D3', freq: 146.83 },
+                    { label: 'G3', freq: 196.00 },
+                    { label: 'B3', freq: 246.94 },
+                    { label: 'D4', freq: 293.66 }
+                ]
+            },
+            {
+                id: 'bass-4',
+                name: 'Bass 4-Str',
+                strings: [
+                    { label: 'E1', freq: 41.20 },
+                    { label: 'A1', freq: 55.00 },
+                    { label: 'D2', freq: 73.42 },
+                    { label: 'G2', freq: 98.00 }
+                ]
+            },
+            {
+                id: 'ukulele',
+                name: 'Ukulele',
+                strings: [
+                    { label: 'G4', freq: 392.00 },
+                    { label: 'C4', freq: 261.63 },
+                    { label: 'E4', freq: 329.63 },
+                    { label: 'A4', freq: 440.00 }
+                ]
+            }
+        ];
+
+        // ==================== STATE ====================
+        let audioCtx = null;
+        let analyser = null;
+        let micStream = null;
+        let sourceNode = null;
+        let timeDomainBuffer = null;
+
+        let isRunning = false;
+        let isStarting = false;     // waiting for mic permission
+        let refToneEndTime = 0;     // detection is paused until then
+        let activePresetId = 'chromatic';
+        let inTuneTolerance = 5;    // cents
+        let sensitivityPct = 85;    // 10..98% (maps to very low RMS floor so decaying notes sustain)
+        let rmsStartThreshold = 0.0022;
+        let rmsHoldThreshold = 0.0011; // hysteresis: keeps tracking note tail down to 50% of start floor
+
+        let isTrackingNote = false;
+        let smoothedFreq = null;
+        let currentPitchInfo = null;
+        let noteStartTime = 0;
+        let lastActiveTimestamp = 0;
+
+        // History buffer for GuitarTuna-style scrolling trajectory
+        // Each item: { time: ms, cents: number|null, note: string, inTune: boolean, rms: number }
+        const pitchHistory = [];
+        const HISTORY_DURATION_MS = 4500; // 4.5 seconds of visible pitch evolution
+
+        // ==================== DOM ELEMENTS ====================
+        const el = {
+            tuner: document.getElementById('tuner'),
+            evoCanvas: document.getElementById('evolution-canvas'),
+            statusText: document.getElementById('status-text'),
+            toggleBtn: document.getElementById('toggle-mic-btn'),
+            btnLabel: document.getElementById('btn-label'),
+            targetBadge: document.getElementById('target-string-badge'),
+            sustainBadge: document.getElementById('sustain-badge'),
+            centsReadout: document.getElementById('cents-readout'),
+            noteName: document.getElementById('note-name'),
+            noteOctave: document.getElementById('note-octave'),
+            guidancePill: document.getElementById('guidance-pill'),
+            detectedFreq: document.getElementById('detected-freq'),
+            targetFreq: document.getElementById('target-freq'),
+            signalBar: document.getElementById('signal-bar'),
+            gateMarker: document.getElementById('gate-marker'),
+            signalDb: document.getElementById('signal-db'),
+            stringPills: document.getElementById('string-pills'),
+            stringsHint: document.getElementById('strings-hint'),
+            presetButtons: document.getElementById('preset-buttons'),
+            sensitivitySlider: document.getElementById('sensitivity-slider'),
+            sensitivityVal: document.getElementById('sensitivity-val'),
+            toleranceSlider: document.getElementById('tolerance-slider'),
+            toleranceVal: document.getElementById('tolerance-val')
+        };
+
+        const evoCtx = el.evoCanvas.getContext('2d');
+
+        // ==================== THEME ====================
+        // The canvas cannot use CSS variables directly, so keep a copy of the ones it needs
+        const palette = {};
+        function readPalette() {
+            const css = getComputedStyle(document.documentElement);
+            ['good', 'near', 'off', 'zone', 'grid', 'soft', 'mute', 'panel'].forEach(name => {
+                palette[name] = css.getPropertyValue(`--${name}`).trim();
+            });
+        }
+
+        function refreshTheme() {
+            applyTheme();
+            readPalette();
+            drawEvolutionGraph(performance.now());
+        }
+
+        // ==================== SENSITIVITY MAPPING ====================
+        // Shared by the signal bar and the gate marker so the two can be compared.
+        // Square-root scaling keeps quiet sustain tails visible.
+        function rmsToMeterPct(rms) {
+            return Math.min(100, Math.sqrt(rms / 0.12) * 100);
+        }
+
+        function updateSensitivityFromSlider(pct) {
+            sensitivityPct = pct;
+            // Quadratic curve: 98% -> 0.0012 RMS (ultra sensitive), 85% -> 0.0022 RMS, 10% -> 0.036 RMS
+            const norm = (100 - pct) / 90; // 0 (most sensitive) to 1 (least sensitive)
+            rmsStartThreshold = 0.0012 + Math.pow(norm, 2) * 0.035;
+            rmsHoldThreshold = rmsStartThreshold * 0.5; // Hysteresis prevents early drop-out
+
+            el.sensitivityVal.textContent = `${pct}%`;
+            el.gateMarker.style.left = `${rmsToMeterPct(rmsStartThreshold)}%`;
+        }
+
+        // ==================== AUDIO ENGINE ====================
+        async function toggleTuner() {
+            if (isRunning) {
+                stopTuner();
+            } else {
+                await startTuner();
+            }
+        }
+
+        async function startTuner() {
+            if (isStarting) return; // a second click would open a second mic stream
+            isStarting = true;
+            try {
+                const AudioCtx = window.AudioContext || window.webkitAudioContext;
+                if (!audioCtx) {
+                    audioCtx = new AudioCtx();
+                }
+                if (audioCtx.state === 'suspended') {
+                    await audioCtx.resume();
+                }
+
+                // Disable browser AGC/noiseSuppression which aggressively squash decaying acoustic notes
+                micStream = await navigator.mediaDevices.getUserMedia({
+                    audio: {
+                        echoCancellation: false,
+                        noiseSuppression: false,
+                        autoGainControl: false
+                    }
+                });
+
+                sourceNode = audioCtx.createMediaStreamSource(micStream);
+                analyser = audioCtx.createAnalyser();
+                // At least 80 ms of audio at any sample rate, needed for bass notes
+                let fftSize = 2048;
+                while (fftSize < audioCtx.sampleRate * 0.08) fftSize *= 2;
+                analyser.fftSize = fftSize;
+                analyser.smoothingTimeConstant = 0.0;
+
+                sourceNode.connect(analyser);
+                timeDomainBuffer = new Float32Array(analyser.fftSize);
+
+                isRunning = true;
+                isTrackingNote = false;
+                smoothedFreq = null;
+                pitchHistory.length = 0;
+
+                updateMicUI(true);
+                renderLoop();
+            } catch (err) {
+                console.error('Microphone error:', err);
+                if (micStream) {
+                    micStream.getTracks().forEach(t => t.stop());
+                    micStream = null;
+                }
+                el.statusText.textContent = 'Mic blocked or unavailable';
+                el.tuner.dataset.mic = 'error';
+            } finally {
+                isStarting = false;
+            }
+        }
+
+        function stopTuner() {
+            isRunning = false;
+            if (sourceNode) {
+                sourceNode.disconnect();
+                sourceNode = null;
+            }
+            if (micStream) {
+                micStream.getTracks().forEach(t => t.stop());
+                micStream = null;
+            }
+            updateMicUI(false);
+            resetDisplay();
+            pitchHistory.length = 0;
+            updateSignalMeter(0);
+            drawEvolutionGraph(performance.now());
+        }
+
+        function updateMicUI(active) {
+            el.tuner.dataset.mic = active ? 'on' : 'off';
+            el.statusText.textContent = active ? 'Listening' : 'Microphone off';
+            el.btnLabel.textContent = active ? 'Stop' : 'Start tuner';
+        }
+
+        function playReferenceTone(freq) {
+            const AudioCtx = window.AudioContext || window.webkitAudioContext;
+            if (!audioCtx) audioCtx = new AudioCtx();
+            if (audioCtx.state === 'suspended') audioCtx.resume();
+
+            const now = audioCtx.currentTime;
+            const osc = audioCtx.createOscillator();
+            const gain = audioCtx.createGain();
+
+            osc.type = 'triangle';
+            osc.frequency.setValueAtTime(freq, now);
+
+            gain.gain.setValueAtTime(0.001, now);
+            gain.gain.exponentialRampToValueAtTime(0.25, now + 0.04);
+            gain.gain.exponentialRampToValueAtTime(0.0001, now + 1.5);
+
+            osc.connect(gain);
+            gain.connect(audioCtx.destination);
+
+            osc.start(now);
+            osc.stop(now + 1.55);
+
+            // Otherwise the mic hears the tone and reports the string as in tune
+            refToneEndTime = performance.now() + 1700;
+            smoothedFreq = null;
+            if (isRunning) resetDisplay();
+        }
+
+        // ==================== NORMALIZED AUTOCORRELATION (SUSTAIN-OPTIMIZED) ====================
+        function detectPitchWithSustain(buffer, sampleRate) {
+            const SIZE = buffer.length;
+
+            // Remove any DC offset: it inflates the level and hides the zero crossings used below
+            let mean = 0;
+            for (let i = 0; i < SIZE; i++) mean += buffer[i];
+            mean /= SIZE;
+
+            let sumSquares = 0;
+            let peak = 0;
+            for (let i = 0; i < SIZE; i++) {
+                const val = buffer[i] - mean;
+                const abs = Math.abs(val);
+                sumSquares += val * val;
+                if (abs > peak) peak = abs;
+            }
+
+            const rms = Math.sqrt(sumSquares / SIZE);
+            const activeGate = isTrackingNote ? rmsHoldThreshold : rmsStartThreshold;
+
+            if (rms < activeGate || peak < 0.002) {
+                return { freq: -1, rms };
+            }
+
+            // Normalize waveform to [-1, 1]
+            const invPeak = 1 / peak;
+            const normBuf = new Float32Array(SIZE);
+            for (let i = 0; i < SIZE; i++) {
+                normBuf[i] = (buffer[i] - mean) * invPeak;
+            }
+
+            // Musical pitch range (35 Hz to 1400 Hz)
+            const minLag = Math.floor(sampleRate / 1400);
+            const maxLag = Math.min(Math.floor(SIZE / 2), Math.floor(sampleRate / 35));
+
+            // Normalized Square Difference Function (McLeod Pitch Method / NSDF)
+            // Much more resilient to harmonic overtones and decaying tails than raw autocorrelation
+            const nsdf = new Float32Array(maxLag + 1);
+            const step = 2 * Math.max(1, Math.round(sampleRate / 48000)); // keeps 60fps at any sample rate
+            for (let tau = 1; tau <= maxLag; tau++) {
+                let acf = 0;
+                let divisor = 0;
+                const limit = SIZE - tau;
+                for (let i = 0; i < limit; i += step) {
+                    const a = normBuf[i];
+                    const b = normBuf[i + tau];
+                    acf += a * b;
+                    divisor += a * a + b * b;
+                }
+                nsdf[tau] = divisor > 0 ? (2 * acf) / divisor : 0;
+            }
+
+            // Every signal matches itself near lag 0. Skip that peak, or low notes lock onto it.
+            let searchStart = 1;
+            while (searchStart <= maxLag && nsdf[searchStart] > 0) searchStart++;
+
+            let globalMaxVal = 0;
+            for (let tau = searchStart; tau <= maxLag; tau++) {
+                if (nsdf[tau] > globalMaxVal) globalMaxVal = nsdf[tau];
+            }
+
+            // Require periodicity clarity (0.72 on attack, 0.58 while sustaining a note)
+            const clarityFloor = isTrackingNote ? 0.58 : 0.72;
+            if (globalMaxVal < clarityFloor) {
+                return { freq: -1, rms };
+            }
+
+            // Take the top of the first strong positive region (prevents octave-down errors)
+            const keyThreshold = globalMaxVal * 0.90;
+            let bestLag = -1;
+            let bestClarity = 0;
+            for (let tau = searchStart; tau <= maxLag; tau++) {
+                const v = nsdf[tau];
+                if (v > 0) {
+                    if (v >= keyThreshold && v > bestClarity) {
+                        bestClarity = v;
+                        bestLag = tau;
+                    }
+                } else if (bestLag > 0) {
+                    break;
+                }
+            }
+
+            if (bestLag <= minLag || bestLag >= maxLag) {
+                return { freq: -1, rms };
+            }
+
+            // Parabolic interpolation for sub-cent precision
+            const y1 = nsdf[bestLag - 1];
+            const y2 = nsdf[bestLag];
+            const y3 = nsdf[bestLag + 1];
+            const denom = 2 * (y1 - 2 * y2 + y3);
+            const delta = denom !== 0 ? (y1 - y3) / denom : 0;
+            const refinedLag = bestLag + delta;
+
+            return { freq: sampleRate / refinedLag, rms, clarity: bestClarity };
+        }
+
+        // ==================== PITCH & CENT CALCULATIONS ====================
+        function analyzePitch(freq) {
+            const preset = TUNING_PRESETS.find(p => p.id === activePresetId);
+
+            if (preset && preset.strings.length > 0) {
+                let chosenIdx = 0;
+                let minCentsAbs = Infinity;
+
+                preset.strings.forEach((s, idx) => {
+                    const centsDiff = Math.abs(1200 * Math.log2(freq / s.freq));
+                    if (centsDiff < minCentsAbs) {
+                        minCentsAbs = centsDiff;
+                        chosenIdx = idx;
+                    }
+                });
+
+                const target = preset.strings[chosenIdx];
+                const cents = 1200 * Math.log2(freq / target.freq);
+                const noteLetter = target.label.replace(/[0-9]/g, '');
+                const octave = target.label.replace(/[^0-9]/g, '');
+
+                return {
+                    note: noteLetter,
+                    octave: octave,
+                    fullNote: target.label,
+                    targetFreq: target.freq,
+                    cents: cents,
+                    stringIndex: chosenIdx,
+                    stringLabel: `String ${preset.strings.length - chosenIdx} (${target.label})`
+                };
+            }
+
+            const midiFloat = 69 + 12 * Math.log2(freq / 440);
+            const midiNearest = Math.round(midiFloat);
+            const cents = (midiFloat - midiNearest) * 100;
+            const targetFreq = 440 * Math.pow(2, (midiNearest - 69) / 12);
+            const noteIdx = ((midiNearest % 12) + 12) % 12;
+            const octave = Math.floor(midiNearest / 12) - 1;
+
+            return {
+                note: NOTE_NAMES[noteIdx],
+                octave: octave.toString(),
+                fullNote: `${NOTE_NAMES[noteIdx]}${octave}`,
+                targetFreq: targetFreq,
+                cents: cents,
+                stringIndex: null,
+                stringLabel: 'Chromatic'
+            };
+        }
+
+        // ==================== GUITARTUNA-STYLE EVOLUTION GRAPH ====================
+        function resizeEvolutionCanvas() {
+            const rect = el.evoCanvas.getBoundingClientRect();
+            const dpr = window.devicePixelRatio || 1;
+            el.evoCanvas.width = Math.floor(rect.width * dpr);
+            el.evoCanvas.height = Math.floor(rect.height * dpr);
+            evoCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+            drawEvolutionGraph(performance.now()); // resizing clears the canvas
+        }
+
+        function centsToX(cents, width) {
+            const clamped = Math.max(-50, Math.min(50, cents));
+            const pad = 20;
+            const usable = width - pad * 2;
+            return pad + ((clamped + 50) / 100) * usable;
+        }
+
+        function getPitchColor(cents, alpha = 1) {
+            const abs = Math.abs(cents);
+            if (abs <= inTuneTolerance) return `rgb(${palette.good} / ${alpha})`;
+            if (abs <= inTuneTolerance * 3) return `rgb(${palette.near} / ${alpha})`;
+            return `rgb(${palette.off} / ${alpha})`;
+        }
+
+        function drawEvolutionGraph(now) {
+            const rect = el.evoCanvas.getBoundingClientRect();
+            const w = rect.width;
+            const h = rect.height;
+
+            evoCtx.clearRect(0, 0, w, h);
+
+            const centerX = centsToX(0, w);
+            const leftZoneX = centsToX(-inTuneTolerance, w);
+            const rightZoneX = centsToX(inTuneTolerance, w);
+            const headY = 28; // Top position of the live pitch indicator orb
+
+            // 1. In-tune target corridor band
+            evoCtx.fillStyle = `rgb(${palette.zone})`;
+            evoCtx.fillRect(leftZoneX, 0, rightZoneX - leftZoneX, h);
+
+            // 2. Vertical Grid Lines (-50, -25, 0, +25, +50)
+            [-50, -25, 0, 25, 50].forEach(mark => {
+                const x = centsToX(mark, w);
+                evoCtx.beginPath();
+                evoCtx.moveTo(x, 0);
+                evoCtx.lineTo(x, h);
+                if (mark === 0) {
+                    evoCtx.strokeStyle = `rgb(${palette.good} / 0.45)`;
+                    evoCtx.lineWidth = 1;
+                } else {
+                    evoCtx.strokeStyle = `rgb(${palette.grid})`;
+                    evoCtx.lineWidth = 1;
+                }
+                evoCtx.stroke();
+            });
+
+            // 3. Horizontal Time Grid Lines (1s, 2s, 3s, 4s ago)
+            for (let sec = 1; sec <= 4; sec++) {
+                const y = headY + ((sec * 1000) / HISTORY_DURATION_MS) * (h - headY);
+                if (y < h) {
+                    evoCtx.beginPath();
+                    evoCtx.moveTo(0, y);
+                    evoCtx.lineTo(w, y);
+                    evoCtx.strokeStyle = `rgb(${palette.grid} / 0.6)`;
+                    evoCtx.lineWidth = 1;
+                    evoCtx.stroke();
+
+                    evoCtx.fillStyle = `rgb(${palette.soft})`;
+                    evoCtx.font = '11px "Hanken Grotesk", system-ui, sans-serif';
+                    evoCtx.fillText(`-${sec}s`, 26, y - 4);
+                }
+            }
+
+            // 4. Prune expired points
+            while (pitchHistory.length > 0 && now - pitchHistory[0].time > HISTORY_DURATION_MS) {
+                pitchHistory.shift();
+            }
+
+            // 5. Draw Continuous Pitch Evolution Ribbon (segments break cleanly on note changes or silence)
+            if (pitchHistory.length > 1) {
+                for (let i = 1; i < pitchHistory.length; i++) {
+                    const prev = pitchHistory[i - 1];
+                    const curr = pitchHistory[i];
+
+                    if (prev.cents === null || curr.cents === null) continue;
+                    if (prev.note !== curr.note) continue;
+                    if (curr.time - prev.time > 180) continue; // break if gap > 180ms
+
+                    const agePrev = (now - prev.time) / HISTORY_DURATION_MS;
+                    const ageCurr = (now - curr.time) / HISTORY_DURATION_MS;
+
+                    const y1 = headY + agePrev * (h - headY);
+                    const y2 = headY + ageCurr * (h - headY);
+                    const x1 = centsToX(prev.cents, w);
+                    const x2 = centsToX(curr.cents, w);
+
+                    const alpha = Math.max(0.05, 1 - ageCurr);
+                    // Thickness subtly reflects signal strength (sustain envelope)
+                    const strokeW = Math.max(2.5, Math.min(7, 2.5 + curr.rms * 65));
+
+                    evoCtx.beginPath();
+                    evoCtx.moveTo(x1, y1);
+                    evoCtx.lineTo(x2, y2);
+                    evoCtx.strokeStyle = getPitchColor(curr.cents, alpha * 0.85);
+                    evoCtx.lineWidth = strokeW;
+                    evoCtx.lineCap = 'round';
+                    evoCtx.stroke();
+                }
+            }
+
+            // 6. Top Target Crosshair & Live Moving Pitch Orb
+            evoCtx.beginPath();
+            evoCtx.arc(centerX, headY, 13, 0, Math.PI * 2);
+            evoCtx.strokeStyle = `rgb(${palette.good} / 0.35)`;
+            evoCtx.lineWidth = 1.5;
+            evoCtx.stroke();
+
+            if (isTrackingNote && currentPitchInfo) {
+                const liveX = centsToX(currentPitchInfo.cents, w);
+                const isInTune = Math.abs(currentPitchInfo.cents) <= inTuneTolerance;
+
+                // Horizontal deviation tether line from center 0¢ to live orb
+                evoCtx.beginPath();
+                evoCtx.moveTo(centerX, headY);
+                evoCtx.lineTo(liveX, headY);
+                evoCtx.strokeStyle = getPitchColor(currentPitchInfo.cents, 0.7);
+                evoCtx.lineWidth = 2;
+                evoCtx.stroke();
+
+                // Soft halo
+                evoCtx.beginPath();
+                evoCtx.arc(liveX, headY, isInTune ? 16 : 12, 0, Math.PI * 2);
+                evoCtx.fillStyle = getPitchColor(currentPitchInfo.cents, 0.16);
+                evoCtx.fill();
+
+                // Core orb
+                evoCtx.beginPath();
+                evoCtx.arc(liveX, headY, 7, 0, Math.PI * 2);
+                evoCtx.fillStyle = getPitchColor(currentPitchInfo.cents, 1);
+                evoCtx.fill();
+
+                // Inner crisp dot
+                evoCtx.beginPath();
+                evoCtx.arc(liveX, headY, 2.5, 0, Math.PI * 2);
+                evoCtx.fillStyle = `rgb(${palette.panel})`;
+                evoCtx.fill();
+            } else {
+                // Idle resting dot at center
+                evoCtx.beginPath();
+                evoCtx.arc(centerX, headY, 5, 0, Math.PI * 2);
+                evoCtx.fillStyle = `rgb(${palette.mute})`;
+                evoCtx.fill();
+            }
+        }
+
+        // ==================== UI UPDATES ====================
+        function updateTunerDisplay(detectedFreq, info, sustainSec) {
+            const roundedCents = Math.round(info.cents);
+            const absCents = Math.abs(info.cents);
+            const isInTune = absCents <= inTuneTolerance;
+            const isClose = absCents <= inTuneTolerance * 3;
+
+            el.noteName.textContent = info.note;
+            el.noteOctave.textContent = info.octave;
+            el.detectedFreq.textContent = `${detectedFreq.toFixed(1)} Hz`;
+            el.targetFreq.textContent = `${info.targetFreq.toFixed(2)} Hz`;
+            el.targetBadge.textContent = info.stringLabel;
+            el.sustainBadge.textContent = `${sustainSec.toFixed(1)}s`;
+
+            const sign = roundedCents > 0 ? '+' : '';
+            el.centsReadout.textContent = `${sign}${roundedCents}¢`;
+
+            if (isInTune) {
+                el.tuner.dataset.state = 'in';
+                el.guidancePill.textContent = 'In tune';
+            } else if (isClose) {
+                el.tuner.dataset.state = 'near';
+                el.guidancePill.textContent = info.cents < 0 ? 'Tune up ↑' : 'Tune down ↓';
+            } else {
+                el.tuner.dataset.state = 'off';
+                el.guidancePill.textContent = info.cents < 0 ? 'Too flat ↑' : 'Too sharp ↓';
+            }
+
+            highlightActiveStringPill(info.stringIndex);
+        }
+
+        function resetDisplay() {
+            isTrackingNote = false;
+            currentPitchInfo = null;
+            el.tuner.dataset.state = 'idle';
+            el.noteName.textContent = '–';
+            el.noteOctave.textContent = '';
+            el.detectedFreq.textContent = '--.- Hz';
+            el.targetFreq.textContent = '--.- Hz';
+            el.sustainBadge.textContent = '0.0s';
+            el.centsReadout.textContent = '0¢';
+            el.guidancePill.textContent = isRunning ? 'Pluck a string' : 'Start, then pluck a note';
+            highlightActiveStringPill(null);
+        }
+
+        function updateSignalMeter(rms) {
+            el.signalBar.style.width = `${rmsToMeterPct(rms).toFixed(1)}%`;
+            el.signalDb.textContent = `${(rms * 100).toFixed(1)}%`;
+        }
+
+        // ==================== PRESETS & STRING PILLS ====================
+        function renderPresets() {
+            el.presetButtons.innerHTML = '';
+            TUNING_PRESETS.forEach(preset => {
+                const isActive = preset.id === activePresetId;
+                const btn = document.createElement('button');
+                btn.type = 'button';
+                btn.textContent = preset.name;
+                btn.className = 'choice h-10 px-2 text-[13px]';
+                btn.setAttribute('aria-pressed', isActive);
+                btn.onclick = () => {
+                    activePresetId = preset.id;
+                    pitchHistory.length = 0; // old points are relative to the old targets
+                    renderPresets();
+                    renderStringPills();
+                };
+                el.presetButtons.appendChild(btn);
+            });
+        }
+
+        function renderStringPills() {
+            const preset = TUNING_PRESETS.find(p => p.id === activePresetId);
+            el.stringsHint.hidden = preset.strings.length === 0;
+            el.stringPills.innerHTML = '';
+
+            if (!preset || preset.strings.length === 0) {
+                el.stringPills.innerHTML = `<p class="text-[13px] text-soft">Chromatic mode detects any note. Choose an instrument tuning to see its strings.</p>`;
+                el.targetBadge.textContent = 'Chromatic';
+                return;
+            }
+
+            preset.strings.forEach((str, idx) => {
+                const pill = document.createElement('button');
+                pill.type = 'button';
+                pill.dataset.idx = idx;
+                pill.innerHTML = `<span class="block text-[15px] font-medium text-ink">${str.label}</span><span class="block text-[11px]">${Math.round(str.freq)} Hz</span>`;
+                pill.className = 'string-pill choice flex-1 min-w-0 h-[52px] leading-tight';
+                pill.onclick = () => {
+                    playReferenceTone(str.freq);
+                    el.targetFreq.textContent = `${str.freq.toFixed(2)} Hz`;
+                    el.targetBadge.textContent = `Reference ${str.label}`;
+                };
+                el.stringPills.appendChild(pill);
+            });
+        }
+
+        function highlightActiveStringPill(activeIdx) {
+            el.stringPills.querySelectorAll('.string-pill').forEach(pill => {
+                pill.toggleAttribute('data-active', parseInt(pill.dataset.idx, 10) === activeIdx);
+            });
+        }
+
+        // ==================== MAIN LOOP ====================
+        function renderLoop() {
+            if (!isRunning) return;
+
+            const now = performance.now();
+            analyser.getFloatTimeDomainData(timeDomainBuffer);
+            const result = now < refToneEndTime
+                ? { freq: -1, rms: 0 }
+                : detectPitchWithSustain(timeDomainBuffer, audioCtx.sampleRate);
+
+            updateSignalMeter(result.rms);
+
+            if (result.freq > 0) {
+                if (!isTrackingNote) {
+                    isTrackingNote = true;
+                    noteStartTime = now;
+                    smoothedFreq = result.freq;
+                } else if (Math.abs(1200 * Math.log2(result.freq / smoothedFreq)) > 80) {
+                    // Rapid jump to a new note/string -> reset sustain timer & start new ribbon segment
+                    noteStartTime = now;
+                    smoothedFreq = result.freq;
+                } else {
+                    // Smooth pitch tracking during note sustain
+                    smoothedFreq = smoothedFreq * 0.70 + result.freq * 0.30;
+                }
+
+                lastActiveTimestamp = now;
+                const info = analyzePitch(smoothedFreq);
+                currentPitchInfo = info;
+
+                pitchHistory.push({
+                    time: now,
+                    cents: info.cents,
+                    note: info.fullNote,
+                    rms: result.rms
+                });
+
+                const sustainSec = (now - noteStartTime) / 1000;
+                updateTunerDisplay(smoothedFreq, info, sustainSec);
+            } else {
+                // 320ms grace period bridges brief acoustic phase cancellations on decaying strings
+                if (isTrackingNote && now - lastActiveTimestamp > 320) {
+                    smoothedFreq = null;
+                    pitchHistory.push({ time: now, cents: null, note: null, rms: 0 });
+                    resetDisplay();
+                }
+            }
+
+            drawEvolutionGraph(now);
+            requestAnimationFrame(renderLoop);
+        }
+
+        // ==================== EVENT LISTENERS ====================
+        el.toggleBtn.addEventListener('click', toggleTuner);
+
+        el.sensitivitySlider.addEventListener('input', (e) => {
+            updateSensitivityFromSlider(parseInt(e.target.value, 10));
+        });
+
+        el.toleranceSlider.addEventListener('input', (e) => {
+            inTuneTolerance = parseInt(e.target.value, 10);
+            el.toleranceVal.textContent = `±${inTuneTolerance}¢`;
+        });
+
+        window.addEventListener('resize', resizeEvolutionCanvas);
+        document.fonts.ready.then(() => drawEvolutionGraph(performance.now())); // redraw labels in the web font
+
+        document.querySelectorAll('#theme-switch input').forEach(input => {
+            input.checked = input.value === themeChoice;
+            input.addEventListener('change', () => {
+                themeChoice = input.value;
+                try { localStorage.setItem('tuner-theme', themeChoice); } catch {}
+                refreshTheme();
+            });
+        });
+        systemDark.addEventListener('change', refreshTheme);
+
+        // Init
+        readPalette();
+        updateSensitivityFromSlider(85);
+        resizeEvolutionCanvas();
+        renderPresets();
+        renderStringPills();
+    </script>
+</body>
+</html>
