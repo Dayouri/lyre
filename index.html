@@ -104,6 +104,10 @@
         .choice:hover { border-color: rgb(var(--mute)); color: rgb(var(--ink)); }
         .choice[aria-pressed="true"] { background: rgb(var(--pick)); border-color: rgb(var(--pick)); color: rgb(var(--ink)); font-weight: 600; }
 
+        /* Three buttons on the first row, two wider ones on the second */
+        #instrument-buttons > * { grid-column: span 2; }
+        #instrument-buttons > :nth-child(n+4) { grid-column: span 3; }
+
         /* Tunings belong to the chosen instrument, so they look lighter than the instrument buttons */
         .tuning {
             color: rgb(var(--soft));
@@ -301,7 +305,7 @@
             <!-- Instrument: beside the meter on wide screens, under it on narrow ones -->
             <section aria-label="Instrument" class="min-w-0 flex flex-col mt-5 lg:mt-0 lg:col-start-2 lg:row-start-1 lg:row-span-2 bg-well border-y lg:border-y-0 lg:border-l border-line">
                 <div class="px-5 sm:px-6 pt-5">
-                    <div id="instrument-buttons" role="group" aria-label="Instrument" class="grid grid-cols-4 gap-1.5"></div>
+                    <div id="instrument-buttons" role="group" aria-label="Instrument" class="grid grid-cols-6 gap-1.5"></div>
                     <div id="tuning-buttons" role="group" aria-label="Guitar tuning" class="flex justify-center gap-6 mt-2"></div>
                 </div>
                 <svg id="instrument-drawing" role="group" viewBox="0 0 360 390" class="w-full max-w-[400px] mx-auto mt-auto pt-3"></svg>
@@ -407,6 +411,20 @@
                     ]
                 }]
             },
+            {
+                id: 'polynesian',
+                name: 'Polynesian ukulele',
+                tunings: [{
+                    id: 'standard',
+                    name: 'Standard',
+                    strings: [ // each one is a pair of strings tuned to the same note
+                        { label: 'G4', freq: 392.00 },
+                        { label: 'C5', freq: 523.25 },
+                        { label: 'E5', freq: 659.26 },
+                        { label: 'A4', freq: 440.00 }
+                    ]
+                }]
+            },
             { id: 'chromatic', name: 'Chromatic', tunings: [] }
         ];
 
@@ -414,6 +432,7 @@
         //   head: headstock outline, ending at the nut (y = 240)    neck: left and right edges
         //   frets: y positions
         //   strings: x at the nut, post (where the string winds), knob centre, thickness
+        //            a doubled string has a pair instead, with an x, post and knob for each half
         const DRAWINGS = {
             guitar: {
                 head: 'M108 240 C108 220 96 222 95 204 L84 46 C83 36 88 32 97 32 C118 32 124 18 148 18 C164 18 174 23 180 32 C186 23 196 18 212 18 C236 18 242 32 263 32 C272 32 277 36 276 46 L265 204 C264 222 252 220 252 240 Z',
@@ -449,6 +468,29 @@
                     { x: 195, post: [238, 100], knob: [310, 100], width: 2.6 },
                     { x: 225, post: [233, 182], knob: [304, 182], width: 2 }
                 ]
+            },
+            polynesian: {
+                head: 'M117 240 C116 224 97 218 94 200 L107 22 Q180 46 253 22 L266 200 C263 218 244 224 243 240 Z',
+                neck: [117, 243],
+                frets: [290, 337, 381],
+                strings: [
+                    { x: 135, width: 1.6, pair: [
+                        { x: 130, post: [112, 190], knob: [48, 190] },
+                        { x: 140, post: [115, 144], knob: [51, 144] }
+                    ] },
+                    { x: 165, width: 1.6, pair: [
+                        { x: 160, post: [119, 98], knob: [55, 98] },
+                        { x: 170, post: [122, 52], knob: [58, 52] }
+                    ] },
+                    { x: 195, width: 1.6, pair: [
+                        { x: 190, post: [238, 52], knob: [302, 52] },
+                        { x: 200, post: [241, 98], knob: [305, 98] }
+                    ] },
+                    { x: 225, width: 1.6, pair: [
+                        { x: 220, post: [245, 144], knob: [309, 144] },
+                        { x: 230, post: [248, 190], knob: [312, 190] }
+                    ] }
+                ]
             }
         };
 
@@ -457,10 +499,13 @@
         //   damping: overtones around this frequency (Hz) fade twice as fast as the lowest ones
         //   pluck: where the string is plucked, as a fraction of its length
         //   rolloff: higher is mellower    maxFreq: highest overtone (Hz)    attack: seconds
+        //   spread: for doubled strings, how far each half is from the exact pitch, in cents (one
+        //           below, one above), which gives their shimmer
         const VOICES = {
             guitar:  { seconds: 4.5, ring: 1.5, damping: 900,  pluck: 0.19, rolloff: 1.15, maxFreq: 5000, attack: 0.004 },
             bass:    { seconds: 5.5, ring: 2.0, damping: 700,  pluck: 0.14, rolloff: 1.0,  maxFreq: 2500, attack: 0.008 },
-            ukulele: { seconds: 2.8, ring: 0.9, damping: 1100, pluck: 0.28, rolloff: 1.5,  maxFreq: 4500, attack: 0.003 }
+            ukulele: { seconds: 2.8, ring: 0.9, damping: 1100, pluck: 0.28, rolloff: 1.5,  maxFreq: 4500, attack: 0.003 },
+            polynesian: { seconds: 2.2, ring: 0.75, damping: 1800, pluck: 0.18, rolloff: 1.15, maxFreq: 9000, attack: 0.002, spread: 1 }
         };
 
         // ==================== STATE ====================
@@ -707,27 +752,31 @@
             const harmonics = Math.max(1, Math.floor(voice.maxFreq / freq));
             let power = 0;
 
-            for (let n = 1; n <= harmonics; n++) {
-                const f = n * freq;
-                const amp = Math.sin(Math.PI * n * voice.pluck) / Math.pow(n, voice.rolloff);
-                const decay = voice.ring / (1 + f / voice.damping);
-                // Mean of the squared decay curve over the first 0.5 s
-                power += (amp * hearingWeight(f)) ** 2 * decay * (1 - Math.exp(-1 / decay));
+            const sides = voice.spread ? [-1, 1] : [0];
+            for (const side of sides) {
+                for (let n = 1; n <= harmonics; n++) {
+                    const f = n * freq * Math.pow(2, side * (voice.spread || 0) / 1200);
+                    const amp = Math.sin(Math.PI * n * voice.pluck) / Math.pow(n, voice.rolloff);
+                    const decay = voice.ring / (1 + f / voice.damping);
+                    // Mean of the squared decay curve over the first 0.5 s
+                    power += (amp * hearingWeight(f)) ** 2 * decay * (1 - Math.exp(-1 / decay));
 
-                // Decaying sine as a recurrence, much faster than calling Math.sin per sample
-                const w = 2 * Math.PI * f / sampleRate;
-                const r = Math.exp(-1 / (decay * sampleRate));
-                const c1 = 2 * r * Math.cos(w);
-                const c2 = r * r;
-                // Spread starting phases keep the overtones from piling up into one tall peak
-                const phase = Math.PI * n * n / harmonics;
-                let prev = amp * Math.sin(phase);
-                let curr = amp * r * Math.sin(w + phase);
-                for (let i = 1; i < length; i++) {
-                    samples[i] += curr;
-                    const next = c1 * curr - c2 * prev;
-                    prev = curr;
-                    curr = next;
+                    // Decaying sine as a recurrence, much faster than calling Math.sin per sample
+                    const w = 2 * Math.PI * f / sampleRate;
+                    const r = Math.exp(-1 / (decay * sampleRate));
+                    const c1 = 2 * r * Math.cos(w);
+                    const c2 = r * r;
+                    // Spread starting phases keep the overtones from piling up into one tall peak.
+                    // The halves of a doubled string start a quarter turn apart, so they don't cancel out early on.
+                    const phase = Math.PI * n * n / harmonics - side * Math.PI / 4;
+                    let prev = amp * Math.sin(phase);
+                    let curr = amp * r * Math.sin(w + phase);
+                    for (let i = 1; i < length; i++) {
+                        samples[i] += curr;
+                        const next = c1 * curr - c2 * prev;
+                        prev = curr;
+                        curr = next;
+                    }
                 }
             }
 
@@ -1216,24 +1265,28 @@
 
         function drawInstrument(shape, strings) {
             const [left, right] = shape.neck;
-            const shafts = shape.strings.map(({ post, knob }) =>
+            const halves = string => string.pair || [string];
+            const shafts = shape.strings.flatMap(halves).map(({ post, knob }) =>
                 `<path class="shaft" d="M${post[0]} ${post[1]}H${knob[0]}"/>`).join('');
             const frets = shape.frets.map(y => `<path class="fret" d="M${left} ${y}H${right}"/>`).join('');
 
             // Each string and its machine head form one button
-            const buttons = shape.strings.map(({ x, post: [px, py], knob: [kx, ky], width }, idx) => {
+            const buttons = shape.strings.map((string, idx) => {
                 const { label, freq } = strings[idx];
+                const draw = part => halves(string).map(part).join('');
                 return `
                     <g class="string" role="button" tabindex="0" data-idx="${idx}" aria-label="String ${strings.length - idx}, ${label}, ${Math.round(freq)} Hz. Play the tone">
-                        <path class="hit" stroke-width="${shape.strings[1].x - shape.strings[0].x}" d="M${x} 240V390"/>
+                        <path class="hit" stroke-width="${shape.strings[1].x - shape.strings[0].x}" d="M${string.x} 240V390"/>
+                        ${draw(({ x, post: [px, py], knob: [kx, ky] }) => `
                         <path class="hit" stroke-width="16" d="M${x} 240L${px} ${py}"/>
-                        <rect class="hit" x="${Math.min(kx - 30, px - 12)}" y="${ky - 24}" width="${Math.abs(px - kx) + 42}" height="48"/>
-                        <path class="wire" stroke-width="${width}" d="M${x} 240L${px} ${py}"/>
-                        <path class="wire speaking" stroke-width="${width}" d="M${x} 240V400"/>
+                        <rect class="hit" x="${Math.min(kx - 30, px - 12)}" y="${ky - 24}" width="${Math.abs(px - kx) + 42}" height="48"/>`)}
+                        ${draw(({ x, post: [px, py], knob: [kx, ky] }) => `
+                        <path class="wire" stroke-width="${string.width}" d="M${x} 240L${px} ${py}"/>
+                        <path class="wire speaking" stroke-width="${string.width}" d="M${x} 240V400"/>
                         <circle class="post" cx="${px}" cy="${py}" r="6.5"/>
                         <rect class="focus-ring" x="${kx - 28}" y="${ky - 21}" width="56" height="42" rx="21"/>
                         <rect class="knob" x="${kx - 24}" y="${ky - 17}" width="48" height="34" rx="17"/>
-                        <text class="note" x="${kx}" y="${ky}">${label}</text>
+                        <text class="note" x="${kx}" y="${ky}">${label}</text>`)}
                     </g>`;
             }).join('');
 
