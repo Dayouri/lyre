@@ -1,0 +1,12 @@
+/* Built into styles.css by `npm run build`. URLs are relative to styles.css. */
+@font-face {
+    font-family: 'Hanken Grotesk';
+    font-style: normal;
+    font-weight: 400 600; /* one variable font covers every weight in use */
+    font-display: swap;
+    src: url(fonts/hanken-grotesk-latin.woff2) format('woff2');
+}
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
