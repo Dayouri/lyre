@@ -312,6 +312,7 @@
             {
                 id: 'guitar-std',
                 name: 'Guitar Std',
+                voice: 'guitar',
                 strings: [
                     { label: 'E2', freq: 82.41 },
                     { label: 'A2', freq: 110.00 },
@@ -324,6 +325,7 @@
             {
                 id: 'drop-d',
                 name: 'Drop D',
+                voice: 'guitar',
                 strings: [
                     { label: 'D2', freq: 73.42 },
                     { label: 'A2', freq: 110.00 },
@@ -336,6 +338,7 @@
             {
                 id: 'open-g',
                 name: 'Open G',
+                voice: 'guitar',
                 strings: [
                     { label: 'D2', freq: 73.42 },
                     { label: 'G2', freq: 98.00 },
@@ -348,6 +351,7 @@
             {
                 id: 'bass-4',
                 name: 'Bass 4-Str',
+                voice: 'bass',
                 strings: [
                     { label: 'E1', freq: 41.20 },
                     { label: 'A1', freq: 55.00 },
@@ -358,6 +362,7 @@
             {
                 id: 'ukulele',
                 name: 'Ukulele',
+                voice: 'ukulele',
                 strings: [
                     { label: 'G4', freq: 392.00 },
                     { label: 'C4', freq: 261.63 },
@@ -366,6 +371,17 @@
                 ]
             }
         ];
+
+        // How each instrument's reference tone sounds
+        //   seconds: total length          ring: decay time of the lowest overtones, in seconds
+        //   damping: overtones around this frequency (Hz) fade twice as fast as the lowest ones
+        //   pluck: where the string is plucked, as a fraction of its length
+        //   rolloff: higher is mellower    maxFreq: highest overtone (Hz)    attack: seconds
+        const VOICES = {
+            guitar:  { seconds: 4.5, ring: 1.5, damping: 900,  pluck: 0.19, rolloff: 1.15, maxFreq: 5000, attack: 0.004 },
+            bass:    { seconds: 5.5, ring: 2.0, damping: 700,  pluck: 0.14, rolloff: 1.0,  maxFreq: 2500, attack: 0.008 },
+            ukulele: { seconds: 2.8, ring: 0.9, damping: 1100, pluck: 0.28, rolloff: 1.5,  maxFreq: 4500, attack: 0.003 }
+        };
 
         // ==================== STATE ====================
         let audioCtx = null;
@@ -548,58 +564,93 @@
                 ((f2 + 20.6 ** 2) * Math.sqrt((f2 + 107.7 ** 2) * (f2 + 737.9 ** 2)) * (f2 + 12194 ** 2));
         }
 
-        // At equal amplitude, low notes sound much quieter than high ones, and small speakers
-        // barely play their fundamental. So every tone gets overtones up to 2 kHz (harmonic n
-        // at 1/n), and its level is set to give the same perceived loudness for every note.
-        const REF_TONE_LOUDNESS = 0.14;
-        function referenceToneSpec(freq) {
-            const harmonics = Math.max(1, Math.floor(2000 / freq));
-            const sine = new Float32Array(harmonics + 1);
+        // Builds a plucked string as a sum of exact harmonics, so the pitch stays true while
+        // the high overtones die away first, as on a real string.
+        // At equal amplitude, low notes sound much quieter than high ones, so the level is set
+        // to give every note the same perceived loudness over its first half second.
+        const REF_TONE_LOUDNESS = 0.11;
+        const REF_TONE_MAX_PEAK = 0.9;
+        function renderPluck(freq, voice, sampleRate) {
+            const length = Math.round(voice.seconds * sampleRate);
+            const samples = new Float32Array(length);
+            const harmonics = Math.max(1, Math.floor(voice.maxFreq / freq));
             let power = 0;
+
             for (let n = 1; n <= harmonics; n++) {
-                sine[n] = 1 / n;
-                power += (sine[n] * hearingWeight(n * freq)) ** 2;
+                const f = n * freq;
+                const amp = Math.sin(Math.PI * n * voice.pluck) / Math.pow(n, voice.rolloff);
+                const decay = voice.ring / (1 + f / voice.damping);
+                // Mean of the squared decay curve over the first 0.5 s
+                power += (amp * hearingWeight(f)) ** 2 * decay * (1 - Math.exp(-1 / decay));
+
+                // Decaying sine as a recurrence, much faster than calling Math.sin per sample
+                const w = 2 * Math.PI * f / sampleRate;
+                const r = Math.exp(-1 / (decay * sampleRate));
+                const c1 = 2 * r * Math.cos(w);
+                const c2 = r * r;
+                // Spread starting phases keep the overtones from piling up into one tall peak
+                const phase = Math.PI * n * n / harmonics;
+                let prev = amp * Math.sin(phase);
+                let curr = amp * r * Math.sin(w + phase);
+                for (let i = 1; i < length; i++) {
+                    samples[i] += curr;
+                    const next = c1 * curr - c2 * prev;
+                    prev = curr;
+                    curr = next;
+                }
             }
-            // The wave peaks below 1.86, so a level of 0.53 cannot clip
-            const level = Math.min(0.53, REF_TONE_LOUDNESS / Math.sqrt(power));
-            return { sine, level };
+
+            // Soften the very start, and let the end fade to silence
+            const attack = Math.round(voice.attack * sampleRate);
+            for (let i = 0; i < attack; i++) samples[i] *= 0.5 - 0.5 * Math.cos(Math.PI * i / attack);
+            const release = Math.round(voice.seconds * 0.3 * sampleRate);
+            for (let i = 0; i < release; i++) samples[length - 1 - i] *= 0.5 - 0.5 * Math.cos(Math.PI * i / release);
+
+            let peak = 0;
+            for (let i = 0; i < length; i++) peak = Math.max(peak, Math.abs(samples[i]));
+            const level = Math.min(REF_TONE_MAX_PEAK / peak, REF_TONE_LOUDNESS / Math.sqrt(power));
+            for (let i = 0; i < length; i++) samples[i] *= level;
+            return samples;
+        }
+
+        const refToneCache = new Map(); // rendered tones, by voice and frequency
+        function getReferenceBuffer(freq, voiceName) {
+            const key = `${voiceName}:${freq}`;
+            if (!refToneCache.has(key)) {
+                const samples = renderPluck(freq, VOICES[voiceName], audioCtx.sampleRate);
+                const buffer = audioCtx.createBuffer(1, samples.length, audioCtx.sampleRate);
+                buffer.copyToChannel(samples, 0);
+                refToneCache.set(key, buffer);
+            }
+            return refToneCache.get(key);
         }
 
         let refToneOutput = null; // output of the last tone, used to cut it off
 
-        function playReferenceTone(freq) {
+        function playReferenceTone(freq, voiceName) {
             const AudioCtx = window.AudioContext || window.webkitAudioContext;
             if (!audioCtx) audioCtx = new AudioCtx();
             if (audioCtx.state === 'suspended') audioCtx.resume();
 
+            const source = audioCtx.createBufferSource();
+            source.buffer = getReferenceBuffer(freq, voiceName);
             const now = audioCtx.currentTime;
-            const osc = audioCtx.createOscillator();
-            const gain = audioCtx.createGain();
-
-            const { sine, level } = referenceToneSpec(freq);
-            osc.setPeriodicWave(audioCtx.createPeriodicWave(
-                new Float32Array(sine.length), sine, { disableNormalization: true }));
-            osc.frequency.setValueAtTime(freq, now);
-
-            gain.gain.setValueAtTime(level * 0.004, now);
-            gain.gain.exponentialRampToValueAtTime(level, now + 0.04);
-            gain.gain.exponentialRampToValueAtTime(level * 0.0004, now + 1.5);
 
             // Fade out the previous tone: overlapping tones could clip
             if (refToneOutput) refToneOutput.gain.setTargetAtTime(0, now, 0.01);
             refToneOutput = audioCtx.createGain();
 
-            osc.connect(gain);
-            gain.connect(refToneOutput);
+            source.connect(refToneOutput);
             refToneOutput.connect(audioCtx.destination);
-
-            osc.start(now);
-            osc.stop(now + 1.55);
+            source.start(now);
 
             // Otherwise the mic hears the tone and reports the string as in tune
-            refToneEndTime = performance.now() + 1700;
+            refToneEndTime = performance.now() + source.buffer.duration * 1000 + 150;
             smoothedFreq = null;
-            if (isRunning) resetDisplay();
+            if (isRunning) {
+                resetDisplay();
+                el.guidancePill.textContent = 'Listen to the tone';
+            }
         }
 
         // ==================== NORMALIZED AUTOCORRELATION (SUSTAIN-OPTIMIZED) ====================
@@ -994,7 +1045,7 @@
                 pill.innerHTML = `<span class="block text-[15px] font-medium text-ink">${str.label}</span><span class="block text-[11px]">${Math.round(str.freq)} Hz</span>`;
                 pill.className = 'string-pill choice flex-1 min-w-0 h-[52px] leading-tight';
                 pill.onclick = () => {
-                    playReferenceTone(str.freq);
+                    playReferenceTone(str.freq, preset.voice);
                     el.targetFreq.textContent = `${str.freq.toFixed(2)} Hz`;
                     el.targetBadge.textContent = `Reference ${str.label}`;
                 };
@@ -1014,6 +1065,10 @@
 
             const now = performance.now();
             analyser.getFloatTimeDomainData(timeDomainBuffer);
+            if (refToneEndTime && now >= refToneEndTime) {
+                refToneEndTime = 0;
+                el.guidancePill.textContent = 'Pluck a string';
+            }
             const result = now < refToneEndTime
                 ? { freq: -1, rms: 0 }
                 : detectPitchWithSustain(timeDomainBuffer, audioCtx.sampleRate);
