@@ -2,7 +2,7 @@
 // There is no skipWaiting(): a new version waits until every window of the app is closed,
 // so it never replaces files while someone is tuning.
 
-const VERSION = 'd463c36f89'; // written by `npm run build`, from the contents of FILES
+const VERSION = '0265e21233'; // written by `npm run build`, from the contents of FILES
 const PREFIX = 'lyre-'; // other sites on the same github.io domain share the cache storage
 const CACHE = PREFIX + VERSION;
 

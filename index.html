@@ -2,7 +2,8 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <meta name="theme-color" content="#dff2f6">
     <title>Pro Tuner — Pitch Trajectory & Chromatic Tuner</title>
     <link rel="manifest" href="manifest.webmanifest">
     <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
@@ -16,6 +17,8 @@
         function applyTheme() {
             const dark = themeChoice === 'dark' || (themeChoice === 'system' && systemDark.matches);
             document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+            // Same as --page, so the phone's status bar blends into the page
+            document.querySelector('meta[name="theme-color"]').content = dark ? '#121b2c' : '#dff2f6';
         }
         applyTheme();
     </script>
@@ -62,6 +65,14 @@
             --zone: 29 63 72;
             --grid: 37 52 77;
         }
+
+        /* Keeps the content clear of the camera cutout and gesture bar */
+        main {
+            --gap: 0.75rem;
+            padding: max(var(--gap), env(safe-area-inset-top)) max(var(--gap), env(safe-area-inset-right))
+                     max(var(--gap), env(safe-area-inset-bottom)) max(var(--gap), env(safe-area-inset-left));
+        }
+        @media (min-width: 640px) { main { --gap: 1.5rem; } }
 
         #tuner { --state: rgb(var(--soft)); font-variant-numeric: tabular-nums; }
         #tuner[data-state="in"]   { --state: rgb(var(--good)); }
@@ -182,7 +193,7 @@
 </head>
 <body class="bg-page text-ink min-h-screen w-full overflow-x-hidden font-sans antialiased selection:bg-ink/15">
 
-    <main class="min-h-screen flex flex-col items-center justify-center p-3 sm:p-6">
+    <main class="min-h-screen flex flex-col items-center justify-center">
         <!-- Theme switch -->
         <fieldset id="theme-switch" class="relative flex gap-0.5 mb-3">
             <legend class="sr-only">Theme</legend>
@@ -461,6 +472,10 @@
 
         let isRunning = false;
         let isStarting = false;     // waiting for mic permission
+        let startId = 0;            // changes on every start and stop, so a start can tell it was cancelled
+        let resumeOnReturn = false; // the tuner was running when the app was hidden
+        let wakeLock = null;        // keeps the screen on while tuning
+        let frameRequest = 0;
         let refToneEndTime = 0;     // detection is paused until then
         let activeInstrumentId = 'guitar';
         let activeTuningId = 'standard'; // kept when switching instruments, so guitar reopens in its last tuning
@@ -545,6 +560,12 @@
         }
 
         // ==================== AUDIO ENGINE ====================
+        function openAudio() {
+            if (audioCtx) return;
+            audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+            audioCtx.addEventListener('statechange', checkAudio);
+        }
+
         async function toggleTuner() {
             if (isRunning) {
                 stopTuner();
@@ -556,24 +577,33 @@
         async function startTuner() {
             if (isStarting) return; // a second click would open a second mic stream
             isStarting = true;
+            const id = ++startId;
+            let stream = null;
             try {
-                const AudioCtx = window.AudioContext || window.webkitAudioContext;
-                if (!audioCtx) {
-                    audioCtx = new AudioCtx();
-                }
-                if (audioCtx.state === 'suspended') {
+                openAudio();
+                if (audioCtx.state !== 'running') {
                     await audioCtx.resume();
                 }
 
                 // Disable browser AGC/noiseSuppression which aggressively squash decaying acoustic notes
-                micStream = await navigator.mediaDevices.getUserMedia({
+                stream = await navigator.mediaDevices.getUserMedia({
                     audio: {
                         echoCancellation: false,
                         noiseSuppression: false,
                         autoGainControl: false
                     }
                 });
+                if (id !== startId) { // the app was hidden while the mic was starting
+                    stream.getTracks().forEach(t => t.stop());
+                    return;
+                }
+                if (audioCtx.state !== 'running') throw new Error(`Audio is ${audioCtx.state}`);
 
+                micStream = stream;
+                // Fires when the mic is unplugged or taken away, not when stopTuner() stops it
+                micStream.getAudioTracks()[0].addEventListener('ended', () => {
+                    if (stream === micStream) stopTuner();
+                });
                 sourceNode = audioCtx.createMediaStreamSource(micStream);
                 analyser = audioCtx.createAnalyser();
                 // At least 80 ms of audio at any sample rate, needed for bass notes
@@ -591,22 +621,27 @@
                 pitchHistory.length = 0;
 
                 updateMicUI(true);
+                keepScreenOn();
                 renderLoop();
             } catch (err) {
+                stream?.getTracks().forEach(t => t.stop());
+                if (id !== startId) return;
                 console.error('Microphone error:', err);
-                if (micStream) {
-                    micStream.getTracks().forEach(t => t.stop());
-                    micStream = null;
-                }
+                micStream = null;
                 el.statusText.textContent = 'Mic blocked or unavailable';
                 el.tuner.dataset.mic = 'error';
             } finally {
-                isStarting = false;
+                if (id === startId) isStarting = false;
             }
         }
 
         function stopTuner() {
+            startId++; // cancels a start that is still waiting for the mic
+            isStarting = false;
             isRunning = false;
+            cancelAnimationFrame(frameRequest);
+            wakeLock?.release().catch(() => {});
+            wakeLock = null;
             if (sourceNode) {
                 sourceNode.disconnect();
                 sourceNode = null;
@@ -620,6 +655,30 @@
             pitchHistory.length = 0;
             updateSignalMeter(0);
             drawEvolutionGraph(performance.now());
+        }
+
+        async function keepScreenOn() {
+            try {
+                const lock = await navigator.wakeLock.request('screen');
+                if (isRunning && !wakeLock) wakeLock = lock;
+                else lock.release(); // stopped in the meantime
+            } catch {} // unsupported or refused, for example in battery saver: tuning still works
+        }
+
+        // A phone call, for example, can suspend audio: the tuner would stay frozen on "Listening"
+        function checkAudio() {
+            if (isRunning && audioCtx.state !== 'running') stopTuner();
+        }
+
+        // Frees the mic while the app is in the background, and picks up again on return
+        function handleVisibility() {
+            if (document.hidden) {
+                resumeOnReturn = isRunning || isStarting;
+                if (resumeOnReturn) stopTuner();
+            } else if (resumeOnReturn) {
+                resumeOnReturn = false;
+                startTuner();
+            }
         }
 
         function updateMicUI(active) {
@@ -699,9 +758,8 @@
         let refToneOutput = null; // output of the last tone, used to cut it off
 
         function playReferenceTone(freq, voiceName) {
-            const AudioCtx = window.AudioContext || window.webkitAudioContext;
-            if (!audioCtx) audioCtx = new AudioCtx();
-            if (audioCtx.state === 'suspended') audioCtx.resume();
+            openAudio();
+            if (audioCtx.state !== 'running') audioCtx.resume();
 
             const source = audioCtx.createBufferSource();
             source.buffer = getReferenceBuffer(freq, voiceName);
@@ -1232,11 +1290,12 @@
             }
 
             drawEvolutionGraph(now);
-            requestAnimationFrame(renderLoop);
+            frameRequest = requestAnimationFrame(renderLoop);
         }
 
         // ==================== EVENT LISTENERS ====================
         el.toggleBtn.addEventListener('click', toggleTuner);
+        document.addEventListener('visibilitychange', handleVisibility);
 
         el.sensitivitySlider.addEventListener('input', (e) => {
             updateSensitivityFromSlider(parseInt(e.target.value, 10));
