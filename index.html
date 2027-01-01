@@ -4,6 +4,8 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Pro Tuner — Pitch Trajectory & Chromatic Tuner</title>
+    <link rel="manifest" href="manifest.webmanifest">
+    <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
     <script>
         // Runs before first paint so the page never flashes the wrong theme.
         // The choice is 'system' (default), 'light' or 'dark'.
@@ -1276,6 +1278,22 @@
         renderChoices(el.instrumentButtons, INSTRUMENTS, 'choice h-10 text-[13px]', id => { activeInstrumentId = id; });
         renderChoices(el.tuningButtons, INSTRUMENTS[0].tunings, 'tuning h-10 px-1 text-[13px]', id => { activeTuningId = id; });
         renderInstrument();
+
+        // ==================== OFFLINE ====================
+        // On localhost the offline copy would hide edits, so it is only used with ?sw
+        if ('serviceWorker' in navigator) {
+            const isLocal = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
+            if (!isLocal || new URLSearchParams(location.search).has('sw')) {
+                navigator.serviceWorker.register('sw.js').then(registration => {
+                    // Look for a new version on return too: an installed app can stay open for days
+                    document.addEventListener('visibilitychange', () => {
+                        if (!document.hidden) registration.update().catch(() => {}); // fails offline
+                    });
+                }).catch(err => console.warn('Offline mode unavailable:', err));
+            } else {
+                navigator.serviceWorker.getRegistration().then(registration => registration?.unregister());
+            }
+        }
     </script>
 </body>
 </html>
