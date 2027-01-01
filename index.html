@@ -622,6 +622,7 @@
 
                 updateMicUI(true);
                 keepScreenOn();
+                debug?.restart();
                 renderLoop();
             } catch (err) {
                 stream?.getTracks().forEach(t => t.stop());
@@ -743,16 +744,46 @@
             return samples;
         }
 
+        // Asks a throwaway context when there is no real one yet. Opening the real one before the
+        // first tap would make that tap slower: resuming takes longer than starting fresh.
+        let probedSampleRate = 0;
+        function getSampleRate() {
+            if (audioCtx) return audioCtx.sampleRate;
+            if (!probedSampleRate) {
+                const probe = new (window.AudioContext || window.webkitAudioContext)();
+                probedSampleRate = probe.sampleRate;
+                probe.close();
+            }
+            return probedSampleRate;
+        }
+
         const refToneCache = new Map(); // rendered tones, by voice and frequency
         function getReferenceBuffer(freq, voiceName) {
             const key = `${voiceName}:${freq}`;
             if (!refToneCache.has(key)) {
-                const samples = renderPluck(freq, VOICES[voiceName], audioCtx.sampleRate);
-                const buffer = audioCtx.createBuffer(1, samples.length, audioCtx.sampleRate);
+                const sampleRate = getSampleRate();
+                const samples = renderPluck(freq, VOICES[voiceName], sampleRate);
+                const buffer = new AudioBuffer({ length: samples.length, sampleRate });
                 buffer.copyToChannel(samples, 0);
                 refToneCache.set(key, buffer);
             }
             return refToneCache.get(key);
+        }
+
+        // Renders the current tuning's tones ahead of time, one per idle moment, so the first tap
+        // on a string plays at once
+        const whenIdle = window.requestIdleCallback || (fn => setTimeout(fn, 200));
+        const cancelIdle = window.cancelIdleCallback || clearTimeout;
+        let idleRequest = 0;
+        function prepareTones() {
+            cancelIdle(idleRequest);
+            const voiceName = activeInstrumentId;
+            const next = getActiveTuning()?.strings.find(s => !refToneCache.has(`${voiceName}:${s.freq}`));
+            if (!next) return;
+            idleRequest = whenIdle(() => {
+                getReferenceBuffer(next.freq, voiceName);
+                prepareTones();
+            });
         }
 
         let refToneOutput = null; // output of the last tone, used to cut it off
@@ -1180,6 +1211,7 @@
             el.targetFreq.textContent = '--.- Hz';
             el.drawing.innerHTML = tuning ? drawInstrument(DRAWINGS[instrument.id], tuning.strings) : '';
             el.drawing.setAttribute('aria-label', `${instrument.name} strings`);
+            prepareTones();
         }
 
         function drawInstrument(shape, strings) {
@@ -1237,6 +1269,48 @@
             });
         }
 
+        // ==================== DEBUG (?debug) ====================
+        const debug = new URLSearchParams(location.search).has('debug') ? createDebug() : null;
+
+        function createDebug() {
+            const output = document.createElement('pre');
+            output.className = 'mt-3 w-full max-w-md text-xs text-soft whitespace-pre-wrap';
+            output.textContent = 'Debug: start the tuner and play a note';
+            document.querySelector('main').append(output);
+
+            const pitchTimes = []; // the last 300 full pitch calculations, in ms
+            let frames = 0;
+            let since = performance.now();
+            return {
+                frame(now, pitchMs, rms) {
+                    frames++;
+                    // Below this level the calculation stops early, which would hide its real cost
+                    if (rms >= rmsStartThreshold) {
+                        pitchTimes.push(pitchMs);
+                        if (pitchTimes.length > 300) pitchTimes.shift();
+                    }
+                    const elapsed = now - since;
+                    if (elapsed < 1000) return;
+
+                    const sorted = [...pitchTimes].sort((a, b) => a - b);
+                    const at = part => sorted[Math.floor((sorted.length - 1) * part)].toFixed(1);
+                    const { deviceId, groupId, ...mic } = micStream.getAudioTracks()[0].getSettings();
+                    output.textContent = [
+                        `Pitch: ${sorted.length ? `median ${at(0.5)} ms, 95% under ${at(0.95)} ms (${sorted.length} samples)` : 'play a note'}`,
+                        `Frame rate: ${Math.round(frames * 1000 / elapsed)} fps`,
+                        `Sample rate: ${audioCtx.sampleRate} Hz, window ${analyser.fftSize}`,
+                        `Mic: ${JSON.stringify(mic, null, 1)}`
+                    ].join('\n');
+                    frames = 0;
+                    since = now;
+                },
+                restart() {
+                    frames = 0;
+                    since = performance.now();
+                }
+            };
+        }
+
         // ==================== MAIN LOOP ====================
         function renderLoop() {
             if (!isRunning) return;
@@ -1250,6 +1324,8 @@
             const result = now < refToneEndTime
                 ? { freq: -1, rms: 0 }
                 : detectPitchWithSustain(timeDomainBuffer, audioCtx.sampleRate);
+
+            debug?.frame(now, performance.now() - now, result.rms);
 
             updateSignalMeter(result.rms);
 
