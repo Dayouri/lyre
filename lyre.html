@@ -541,6 +541,32 @@
             el.btnLabel.textContent = active ? 'Stop' : 'Start tuner';
         }
 
+        // How strongly the ear responds to a frequency (A-weighting curve, about 1 at 1 kHz)
+        function hearingWeight(freq) {
+            const f2 = freq * freq;
+            return 1.2589 * (12194 ** 2 * f2 * f2) /
+                ((f2 + 20.6 ** 2) * Math.sqrt((f2 + 107.7 ** 2) * (f2 + 737.9 ** 2)) * (f2 + 12194 ** 2));
+        }
+
+        // At equal amplitude, low notes sound much quieter than high ones, and small speakers
+        // barely play their fundamental. So every tone gets overtones up to 2 kHz (harmonic n
+        // at 1/n), and its level is set to give the same perceived loudness for every note.
+        const REF_TONE_LOUDNESS = 0.14;
+        function referenceToneSpec(freq) {
+            const harmonics = Math.max(1, Math.floor(2000 / freq));
+            const sine = new Float32Array(harmonics + 1);
+            let power = 0;
+            for (let n = 1; n <= harmonics; n++) {
+                sine[n] = 1 / n;
+                power += (sine[n] * hearingWeight(n * freq)) ** 2;
+            }
+            // The wave peaks below 1.86, so a level of 0.53 cannot clip
+            const level = Math.min(0.53, REF_TONE_LOUDNESS / Math.sqrt(power));
+            return { sine, level };
+        }
+
+        let refToneOutput = null; // output of the last tone, used to cut it off
+
         function playReferenceTone(freq) {
             const AudioCtx = window.AudioContext || window.webkitAudioContext;
             if (!audioCtx) audioCtx = new AudioCtx();
@@ -550,15 +576,22 @@
             const osc = audioCtx.createOscillator();
             const gain = audioCtx.createGain();
 
-            osc.type = 'triangle';
+            const { sine, level } = referenceToneSpec(freq);
+            osc.setPeriodicWave(audioCtx.createPeriodicWave(
+                new Float32Array(sine.length), sine, { disableNormalization: true }));
             osc.frequency.setValueAtTime(freq, now);
 
-            gain.gain.setValueAtTime(0.001, now);
-            gain.gain.exponentialRampToValueAtTime(0.25, now + 0.04);
-            gain.gain.exponentialRampToValueAtTime(0.0001, now + 1.5);
+            gain.gain.setValueAtTime(level * 0.004, now);
+            gain.gain.exponentialRampToValueAtTime(level, now + 0.04);
+            gain.gain.exponentialRampToValueAtTime(level * 0.0004, now + 1.5);
+
+            // Fade out the previous tone: overlapping tones could clip
+            if (refToneOutput) refToneOutput.gain.setTargetAtTime(0, now, 0.01);
+            refToneOutput = audioCtx.createGain();
 
             osc.connect(gain);
-            gain.connect(audioCtx.destination);
+            gain.connect(refToneOutput);
+            refToneOutput.connect(audioCtx.destination);
 
             osc.start(now);
             osc.stop(now + 1.55);
